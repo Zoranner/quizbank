@@ -16,7 +16,8 @@ async fn main() -> Result<(), error::AppError> {
     sqlx::migrate!("../../migrations").run(&pool).await?;
     let (queue, receiver) =
         quizbank::worker::ProcessingQueue::new(config.worker.max_concurrent_documents.max(1));
-    quizbank::worker::spawn_worker(pool.clone(), receiver);
+    let files = quizbank::storage::files::LocalFileStorage::new(config.storage.data_dir.clone());
+    quizbank::worker::spawn_worker(pool.clone(), files, receiver);
     quizbank::worker::recover_startup_queue(pool.clone(), &queue).await?;
     let app = app::build_router_with_state(quizbank::state::AppState::new(
         pool,

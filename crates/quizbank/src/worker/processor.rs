@@ -4,10 +4,11 @@ use sqlx::PgPool;
 use tokio::sync::mpsc;
 
 use crate::domain::document::DocumentStatus as DomainDocumentStatus;
-use crate::pipeline::chunk::{build_chunks, BuildChunksInput};
-use crate::pipeline::parse::{parse_document, ParseDocumentInput};
+use crate::pipeline::chunk::{build_chunks_from_storage, BuildChunksInput};
+use crate::pipeline::parse::{parse_document_from_storage, ParseDocumentInput};
 use crate::storage::chunks::ChunkRepository;
 use crate::storage::documents::DocumentRepository;
+use crate::storage::files::LocalFileStorage;
 use crate::storage::questions::QuestionRepository;
 
 use super::queue::{ProcessingJob, ProcessingType};
@@ -57,17 +58,25 @@ pub async fn recover_startup_queue(
     Ok(())
 }
 
-pub fn spawn_worker(pool: PgPool, mut receiver: mpsc::Receiver<ProcessingJob>) {
+pub fn spawn_worker(
+    pool: PgPool,
+    files: LocalFileStorage,
+    mut receiver: mpsc::Receiver<ProcessingJob>,
+) {
     tokio::spawn(async move {
         while let Some(job) = receiver.recv().await {
-            if let Err(error) = process_job(pool.clone(), job).await {
+            if let Err(error) = process_job(pool.clone(), files.clone(), job).await {
                 tracing::error!(error = %error, "background job failed");
             }
         }
     });
 }
 
-async fn process_job(pool: PgPool, job: ProcessingJob) -> Result<(), WorkerError> {
+async fn process_job(
+    pool: PgPool,
+    files: LocalFileStorage,
+    job: ProcessingJob,
+) -> Result<(), WorkerError> {
     match job.process_type {
         ProcessingType::ParseDocument => {
             let repository = DocumentRepository::new(pool.clone());
@@ -75,7 +84,7 @@ async fn process_job(pool: PgPool, job: ProcessingJob) -> Result<(), WorkerError
                 .update_status(&job.document_id, DomainDocumentStatus::Parsing)
                 .await?;
             retry_process(&job, || {
-                parse_document(ParseDocumentInput::new(&job.document_id))
+                parse_document_from_storage(&files, ParseDocumentInput::new(&job.document_id))
             })
             .await?;
             repository
@@ -83,11 +92,12 @@ async fn process_job(pool: PgPool, job: ProcessingJob) -> Result<(), WorkerError
                 .await?;
             process_build_chunks(
                 pool,
+                files,
                 ProcessingJob::new(job.document_id, ProcessingType::BuildChunks),
             )
             .await?;
         }
-        ProcessingType::BuildChunks => process_build_chunks(pool, job).await?,
+        ProcessingType::BuildChunks => process_build_chunks(pool, files, job).await?,
         ProcessingType::GenerateQuestions => {
             tracing::warn!(
                 document_id = %job.document_id,
@@ -99,16 +109,28 @@ async fn process_job(pool: PgPool, job: ProcessingJob) -> Result<(), WorkerError
     Ok(())
 }
 
-async fn process_build_chunks(pool: PgPool, job: ProcessingJob) -> Result<(), WorkerError> {
-    let repository = DocumentRepository::new(pool);
-    repository
+async fn process_build_chunks(
+    pool: PgPool,
+    files: LocalFileStorage,
+    job: ProcessingJob,
+) -> Result<(), WorkerError> {
+    let documents = DocumentRepository::new(pool.clone());
+    documents
         .update_status(&job.document_id, DomainDocumentStatus::Chunking)
         .await?;
-    retry_process(&job, || {
-        build_chunks(BuildChunksInput::new(&job.document_id))
+    QuestionRepository::new(pool.clone())
+        .delete_by_document(&job.document_id)
+        .await?;
+    let chunks = ChunkRepository::new(pool.clone());
+    chunks.delete_by_document(&job.document_id).await?;
+    let output = retry_process(&job, || {
+        build_chunks_from_storage(&files, BuildChunksInput::new(&job.document_id))
     })
     .await?;
-    repository
+    chunks
+        .insert_many(&output.document_id, &output.chunks)
+        .await?;
+    documents
         .update_status(&job.document_id, DomainDocumentStatus::Chunked)
         .await?;
 

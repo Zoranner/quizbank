@@ -90,6 +90,21 @@ impl LocalFileStorage {
         Ok(())
     }
 
+    pub async fn read_origin_bytes(&self, document_id: &str) -> Result<Vec<u8>, FileStorageError> {
+        self.validate_document_id(document_id)?;
+
+        Ok(fs::read(self.origin_path(document_id)).await?)
+    }
+
+    pub async fn read_content_markdown(
+        &self,
+        document_id: &str,
+    ) -> Result<String, FileStorageError> {
+        self.validate_document_id(document_id)?;
+
+        Ok(fs::read_to_string(self.content_markdown_path(document_id)).await?)
+    }
+
     pub async fn delete_document_files(&self, document_id: &str) -> Result<(), FileStorageError> {
         self.validate_document_id(document_id)?;
 
