@@ -1,18 +1,24 @@
 use axum::{routing::get, Json, Router};
 use serde::Serialize;
 
-#[path = "api/mod.rs"]
-mod api;
+use quizbank::{api, state::AppState};
 
 #[derive(Debug, Serialize)]
 struct HealthResponse {
     status: &'static str,
 }
 
+#[cfg(test)]
 pub fn build_router() -> Router {
     Router::new()
         .route("/health", get(health))
         .nest("/api", api::router())
+}
+
+pub fn build_router_with_state(state: AppState) -> Router {
+    Router::new()
+        .route("/health", get(health))
+        .nest("/api", api::router_with_state(state))
 }
 
 async fn health() -> Json<HealthResponse> {

@@ -113,11 +113,15 @@ pub struct ErrorResponse {
 #[derive(Debug, Clone, Serialize)]
 pub struct ErrorPayload {
     pub code: &'static str,
-    pub message: &'static str,
+    pub message: String,
 }
 
 impl ErrorResponse {
     pub fn new(code: &'static str, message: &'static str) -> Self {
+        Self::with_message(code, message.to_owned())
+    }
+
+    pub fn with_message(code: &'static str, message: String) -> Self {
         Self {
             error: ErrorPayload { code, message },
         }

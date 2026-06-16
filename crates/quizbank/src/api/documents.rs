@@ -1,13 +1,21 @@
 use axum::{
-    extract::{Path, Query},
+    extract::{Multipart, Path, Query, State},
     http::StatusCode,
     routing::{get, post},
     Json, Router,
 };
 
+use crate::domain::document::{Document, DocumentStatus, NewDocument};
+use crate::state::AppState;
+use crate::storage::chunks::{ChunkRepository, ChunkRepositoryError};
+use crate::storage::documents::{
+    DocumentListQuery as StorageDocumentListQuery, DocumentRepository, DocumentRepositoryError,
+};
+use crate::storage::files::FileStorageError;
+
 use super::dto::{
-    ChunkResponse, DeleteDocumentResponse, DocumentListQuery, DocumentResponse, DocumentStatusDto,
-    DocumentStatusResponse, PageResponse,
+    ChunkResponse, ChunkSourceResponse, DeleteDocumentResponse, DocumentListQuery,
+    DocumentResponse, DocumentStatusDto, DocumentStatusResponse, ErrorResponse, PageResponse,
 };
 
 pub fn router() -> Router {
@@ -17,6 +25,25 @@ pub fn router() -> Router {
         .route("/{document_id}/chunks", get(list_document_chunks))
         .route("/{document_id}/parse", post(parse_document))
         .route("/{document_id}/generate", post(generate_questions))
+}
+
+pub fn router_with_state(state: AppState) -> Router {
+    Router::new()
+        .route(
+            "/",
+            post(upload_document_with_state).get(list_documents_with_state),
+        )
+        .route(
+            "/{document_id}",
+            get(get_document_with_state).delete(delete_document_with_state),
+        )
+        .route(
+            "/{document_id}/chunks",
+            get(list_document_chunks_with_state),
+        )
+        .route("/{document_id}/parse", post(parse_document))
+        .route("/{document_id}/generate", post(generate_questions))
+        .with_state(state)
 }
 
 async fn upload_document() -> (StatusCode, Json<DocumentResponse>) {
@@ -29,11 +56,62 @@ async fn upload_document() -> (StatusCode, Json<DocumentResponse>) {
     )
 }
 
+async fn upload_document_with_state(
+    State(state): State<AppState>,
+    mut multipart: Multipart,
+) -> Result<(StatusCode, Json<DocumentResponse>), ApiError> {
+    let mut upload = None;
+
+    while let Some(field) = multipart.next_field().await.map_err(ApiError::Multipart)? {
+        if field.name() == Some("file") {
+            let file_name = field
+                .file_name()
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| "upload.bin".to_owned());
+            let bytes = field.bytes().await.map_err(ApiError::Multipart)?;
+            upload = Some((file_name, bytes));
+            break;
+        }
+    }
+
+    let (file_name, bytes) = upload.ok_or(ApiError::MissingFile)?;
+    let saved = state.files.save_origin_bytes(&bytes).await?;
+    let documents = DocumentRepository::new(state.pool.clone());
+    let document = documents
+        .find_or_insert(&NewDocument::uploaded(saved.document_id, file_name))
+        .await?;
+
+    Ok((StatusCode::OK, Json(document.into())))
+}
+
 async fn list_documents(
     Query(query): Query<DocumentListQuery>,
 ) -> Json<PageResponse<DocumentResponse>> {
     let _ = query.status;
     Json(PageResponse::empty(query.page, query.page_size))
+}
+
+async fn list_documents_with_state(
+    State(state): State<AppState>,
+    Query(query): Query<DocumentListQuery>,
+) -> Result<Json<PageResponse<DocumentResponse>>, ApiError> {
+    let page = query.page.unwrap_or(1);
+    let page_size = query.page_size.unwrap_or(20);
+    let repository = DocumentRepository::new(state.pool);
+    let documents = repository
+        .list(StorageDocumentListQuery {
+            status: query.status.map(Into::into),
+            page: i64::from(page),
+            page_size: i64::from(page_size),
+        })
+        .await?;
+
+    Ok(Json(PageResponse {
+        total: documents.len() as u64,
+        items: documents.into_iter().map(Into::into).collect(),
+        page,
+        page_size,
+    }))
 }
 
 async fn get_document(Path(document_id): Path<String>) -> (StatusCode, Json<DocumentResponse>) {
@@ -46,6 +124,19 @@ async fn get_document(Path(document_id): Path<String>) -> (StatusCode, Json<Docu
     )
 }
 
+async fn get_document_with_state(
+    State(state): State<AppState>,
+    Path(document_id): Path<String>,
+) -> Result<Json<DocumentResponse>, ApiError> {
+    let repository = DocumentRepository::new(state.pool);
+    let document = repository
+        .find_by_id(&document_id)
+        .await?
+        .ok_or(ApiError::DocumentNotFound)?;
+
+    Ok(Json(document.into()))
+}
+
 async fn delete_document(
     Path(_document_id): Path<String>,
 ) -> (StatusCode, Json<DeleteDocumentResponse>) {
@@ -55,10 +146,52 @@ async fn delete_document(
     )
 }
 
+async fn delete_document_with_state(
+    State(state): State<AppState>,
+    Path(document_id): Path<String>,
+) -> Result<Json<DeleteDocumentResponse>, ApiError> {
+    let repository = DocumentRepository::new(state.pool);
+    let deleted = repository.delete(&document_id).await?;
+    if deleted {
+        state.files.delete_document_files(&document_id).await?;
+    }
+
+    Ok(Json(DeleteDocumentResponse { deleted }))
+}
+
 async fn list_document_chunks(
     Path(_document_id): Path<String>,
 ) -> Json<PageResponse<ChunkResponse>> {
     Json(PageResponse::empty(Some(1), Some(20)))
+}
+
+async fn list_document_chunks_with_state(
+    State(state): State<AppState>,
+    Path(document_id): Path<String>,
+) -> Result<Json<PageResponse<ChunkResponse>>, ApiError> {
+    let repository = ChunkRepository::new(state.pool);
+    let chunks = repository.list_by_document(&document_id).await?;
+    let total = chunks.len() as u64;
+    let items = chunks
+        .into_iter()
+        .map(|chunk| ChunkResponse {
+            id: chunk.id.to_string(),
+            chunk_index: chunk.chunk_index,
+            content: chunk.content,
+            source: ChunkSourceResponse {
+                section_path: chunk.source.section_path,
+                pages: chunk.source.pages,
+                blocks: chunk.source.blocks,
+            },
+        })
+        .collect();
+
+    Ok(Json(PageResponse {
+        items,
+        page: 1,
+        page_size: total as u32,
+        total,
+    }))
 }
 
 async fn parse_document(
@@ -92,5 +225,85 @@ fn document_placeholder(document_id: String, status: DocumentStatusDto) -> Docum
         status,
         created_at: None,
         updated_at: None,
+    }
+}
+
+impl From<Document> for DocumentResponse {
+    fn from(document: Document) -> Self {
+        Self {
+            document_id: document.id,
+            file_name: document.file_name,
+            status: document.status.into(),
+            created_at: Some(document.created_at.to_rfc3339()),
+            updated_at: Some(document.updated_at.to_rfc3339()),
+        }
+    }
+}
+
+impl From<DocumentStatus> for DocumentStatusDto {
+    fn from(status: DocumentStatus) -> Self {
+        match status {
+            DocumentStatus::Uploaded => Self::Uploaded,
+            DocumentStatus::Parsing => Self::Parsing,
+            DocumentStatus::Parsed => Self::Parsed,
+            DocumentStatus::Chunking => Self::Chunking,
+            DocumentStatus::Chunked => Self::Chunked,
+            DocumentStatus::Generating => Self::Generating,
+            DocumentStatus::Generated => Self::Generated,
+        }
+    }
+}
+
+impl From<DocumentStatusDto> for DocumentStatus {
+    fn from(status: DocumentStatusDto) -> Self {
+        match status {
+            DocumentStatusDto::Uploaded => Self::Uploaded,
+            DocumentStatusDto::Parsing => Self::Parsing,
+            DocumentStatusDto::Parsed => Self::Parsed,
+            DocumentStatusDto::Chunking => Self::Chunking,
+            DocumentStatusDto::Chunked => Self::Chunked,
+            DocumentStatusDto::Generating => Self::Generating,
+            DocumentStatusDto::Generated => Self::Generated,
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+enum ApiError {
+    #[error("multipart error: {0}")]
+    Multipart(axum::extract::multipart::MultipartError),
+    #[error("missing multipart field: file")]
+    MissingFile,
+    #[error("document not found")]
+    DocumentNotFound,
+    #[error(transparent)]
+    Documents(#[from] DocumentRepositoryError),
+    #[error(transparent)]
+    Chunks(#[from] ChunkRepositoryError),
+    #[error(transparent)]
+    Files(#[from] FileStorageError),
+}
+
+impl axum::response::IntoResponse for ApiError {
+    fn into_response(self) -> axum::response::Response {
+        let (status, code, message) = match self {
+            Self::MissingFile => (
+                StatusCode::BAD_REQUEST,
+                "missing_file",
+                "multipart field `file` is required".to_owned(),
+            ),
+            Self::DocumentNotFound => (
+                StatusCode::NOT_FOUND,
+                "document_not_found",
+                "document not found".to_owned(),
+            ),
+            other => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal_error",
+                other.to_string(),
+            ),
+        };
+
+        (status, Json(ErrorResponse::with_message(code, message))).into_response()
     }
 }

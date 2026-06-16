@@ -8,7 +8,16 @@ async fn main() -> Result<(), error::AppError> {
     init_tracing(&config);
     config.log_startup_summary();
 
-    let app = app::build_router();
+    let pool = quizbank::storage::db::connect(
+        &config.database.url,
+        config.worker.max_concurrent_documents as u32,
+    )
+    .await?;
+    sqlx::migrate!("../../migrations").run(&pool).await?;
+    let app = app::build_router_with_state(quizbank::state::AppState::new(
+        pool,
+        config.storage.data_dir.clone(),
+    ));
     let listener = tokio::net::TcpListener::bind(config.server.bind).await?;
     tracing::info!("quizbank listening on {}", listener.local_addr()?);
     axum::serve(listener, app).await?;
