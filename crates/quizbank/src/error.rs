@@ -5,6 +5,8 @@ use serde::Serialize;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {
+    #[error(transparent)]
+    Config(#[from] crate::config::ConfigError),
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
 }

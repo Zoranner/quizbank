@@ -4,7 +4,7 @@ mod error;
 
 #[tokio::main]
 async fn main() -> Result<(), error::AppError> {
-    let config = config::AppConfig::from_env();
+    let config = config::AppConfig::from_env()?;
     init_tracing(&config);
     config.log_startup_summary();
 
