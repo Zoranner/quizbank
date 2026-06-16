@@ -80,9 +80,21 @@ async fn upload_document_with_state(
     let (file_name, bytes) = upload.ok_or(ApiError::MissingFile)?;
     let saved = state.files.save_origin_bytes(&bytes).await?;
     let documents = DocumentRepository::new(state.pool.clone());
+    if let Some(document) = documents.find_by_id(&saved.document_id).await? {
+        return Ok((StatusCode::OK, Json(document.into())));
+    }
+
     let document = documents
-        .find_or_insert(&NewDocument::uploaded(saved.document_id, file_name))
+        .insert(&NewDocument::uploaded(saved.document_id, file_name))
         .await?;
+    state
+        .queue
+        .enqueue(crate::worker::ProcessingJob::new(
+            document.id.clone(),
+            crate::worker::ProcessingType::ParseDocument,
+        ))
+        .await
+        .map_err(|_| ApiError::QueueClosed)?;
 
     Ok((StatusCode::OK, Json(document.into())))
 }
