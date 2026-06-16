@@ -1,7 +1,8 @@
 use std::future::Future;
+use std::sync::Arc;
 
 use sqlx::PgPool;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, Semaphore};
 
 use crate::domain::document::DocumentStatus as DomainDocumentStatus;
 use crate::llm::OllamaClient;
@@ -25,6 +26,27 @@ pub enum DocumentStatus {
     Chunked,
     Generating,
     Generated,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WorkerLimits {
+    pub parse_concurrency: usize,
+    pub llm_concurrency: usize,
+}
+
+impl WorkerLimits {
+    pub fn new(parse_concurrency: usize, llm_concurrency: usize) -> Self {
+        Self {
+            parse_concurrency: parse_concurrency.max(1),
+            llm_concurrency: llm_concurrency.max(1),
+        }
+    }
+}
+
+#[derive(Clone)]
+struct WorkerSemaphores {
+    parse: Arc<Semaphore>,
+    llm: Arc<Semaphore>,
 }
 
 pub async fn recover_startup_queue(
@@ -64,11 +86,25 @@ pub fn spawn_worker(
     pool: PgPool,
     files: LocalFileStorage,
     llm: Option<OllamaClient>,
+    limits: WorkerLimits,
     mut receiver: mpsc::Receiver<ProcessingJob>,
 ) {
+    let semaphores = WorkerSemaphores {
+        parse: Arc::new(Semaphore::new(limits.parse_concurrency)),
+        llm: Arc::new(Semaphore::new(limits.llm_concurrency)),
+    };
+
     tokio::spawn(async move {
         while let Some(job) = receiver.recv().await {
-            if let Err(error) = process_job(pool.clone(), files.clone(), llm.clone(), job).await {
+            if let Err(error) = process_job(
+                pool.clone(),
+                files.clone(),
+                llm.clone(),
+                semaphores.clone(),
+                job,
+            )
+            .await
+            {
                 tracing::error!(error = %error, "background job failed");
             }
         }
@@ -79,10 +115,16 @@ async fn process_job(
     pool: PgPool,
     files: LocalFileStorage,
     llm: Option<OllamaClient>,
+    semaphores: WorkerSemaphores,
     job: ProcessingJob,
 ) -> Result<(), WorkerError> {
     match job.process_type {
         ProcessingType::ParseDocument => {
+            let _permit = semaphores
+                .parse
+                .acquire()
+                .await
+                .map_err(|_| WorkerError::SemaphoreClosed)?;
             let repository = DocumentRepository::new(pool.clone());
             repository
                 .update_status(&job.document_id, DomainDocumentStatus::Parsing)
@@ -101,8 +143,22 @@ async fn process_job(
             )
             .await?;
         }
-        ProcessingType::BuildChunks => process_build_chunks(pool, files, job).await?,
-        ProcessingType::GenerateQuestions => process_generate_questions(pool, llm, job).await?,
+        ProcessingType::BuildChunks => {
+            let _permit = semaphores
+                .parse
+                .acquire()
+                .await
+                .map_err(|_| WorkerError::SemaphoreClosed)?;
+            process_build_chunks(pool, files, job).await?;
+        }
+        ProcessingType::GenerateQuestions => {
+            let _permit = semaphores
+                .llm
+                .acquire()
+                .await
+                .map_err(|_| WorkerError::SemaphoreClosed)?;
+            process_generate_questions(pool, llm, job).await?;
+        }
     }
 
     Ok(())
@@ -195,6 +251,8 @@ pub enum WorkerError {
     Pipeline(#[from] crate::pipeline::parse::PipelineError),
     #[error("processing queue is closed")]
     QueueClosed,
+    #[error("worker semaphore is closed")]
+    SemaphoreClosed,
 }
 
 impl From<mpsc::error::SendError<ProcessingJob>> for WorkerError {

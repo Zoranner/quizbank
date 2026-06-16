@@ -23,7 +23,11 @@ async fn main() -> Result<(), error::AppError> {
         model: config.llm.model.clone(),
         timeout_seconds: config.llm.timeout_seconds,
     })?;
-    quizbank::worker::spawn_worker(pool.clone(), files, Some(llm), receiver);
+    let limits = quizbank::worker::WorkerLimits::new(
+        config.limits.parse_concurrency,
+        config.limits.llm_concurrency,
+    );
+    quizbank::worker::spawn_worker(pool.clone(), files, Some(llm), limits, receiver);
     quizbank::worker::recover_startup_queue(pool.clone(), &queue).await?;
     let app = app::build_router_with_state(quizbank::state::AppState::new(
         pool,
