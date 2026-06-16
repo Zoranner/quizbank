@@ -6,9 +6,12 @@ use tokio::sync::{mpsc, Semaphore};
 
 use crate::domain::document::DocumentStatus as DomainDocumentStatus;
 use crate::llm::OllamaClient;
+use crate::parser::MarkerClient;
 use crate::pipeline::chunk::{build_chunks_from_storage, BuildChunksInput};
 use crate::pipeline::generate::{generate_questions_for_chunks, generate_questions_from_chunks};
-use crate::pipeline::parse::{parse_document_from_storage, ParseDocumentInput};
+use crate::pipeline::parse::{
+    parse_document_from_storage, parse_document_with_marker, ParseDocumentInput,
+};
 use crate::storage::chunks::ChunkRepository;
 use crate::storage::documents::DocumentRepository;
 use crate::storage::files::LocalFileStorage;
@@ -85,6 +88,7 @@ pub async fn recover_startup_queue(
 pub fn spawn_worker(
     pool: PgPool,
     files: LocalFileStorage,
+    marker: Option<MarkerClient>,
     llm: Option<OllamaClient>,
     limits: WorkerLimits,
     mut receiver: mpsc::Receiver<ProcessingJob>,
@@ -99,6 +103,7 @@ pub fn spawn_worker(
             if let Err(error) = process_job(
                 pool.clone(),
                 files.clone(),
+                marker.clone(),
                 llm.clone(),
                 semaphores.clone(),
                 job,
@@ -114,6 +119,7 @@ pub fn spawn_worker(
 async fn process_job(
     pool: PgPool,
     files: LocalFileStorage,
+    marker: Option<MarkerClient>,
     llm: Option<OllamaClient>,
     semaphores: WorkerSemaphores,
     job: ProcessingJob,
@@ -129,10 +135,21 @@ async fn process_job(
             repository
                 .update_status(&job.document_id, DomainDocumentStatus::Parsing)
                 .await?;
-            retry_process(&job, || {
-                parse_document_from_storage(&files, ParseDocumentInput::new(&job.document_id))
-            })
-            .await?;
+            if let Some(marker) = marker {
+                retry_process(&job, || {
+                    parse_document_with_marker(
+                        &files,
+                        &marker,
+                        ParseDocumentInput::new(&job.document_id),
+                    )
+                })
+                .await?;
+            } else {
+                retry_process(&job, || {
+                    parse_document_from_storage(&files, ParseDocumentInput::new(&job.document_id))
+                })
+                .await?;
+            }
             repository
                 .update_status(&job.document_id, DomainDocumentStatus::Parsed)
                 .await?;

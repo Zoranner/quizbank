@@ -15,6 +15,8 @@ pub enum AppError {
     Worker(#[from] quizbank::worker::WorkerError),
     #[error(transparent)]
     Llm(#[from] quizbank::llm::LlmError),
+    #[error(transparent)]
+    Marker(#[from] quizbank::parser::MarkerError),
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
 }

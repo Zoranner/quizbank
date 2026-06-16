@@ -17,6 +17,10 @@ async fn main() -> Result<(), error::AppError> {
     let (queue, receiver) =
         quizbank::worker::ProcessingQueue::new(config.worker.max_concurrent_documents.max(1));
     let files = quizbank::storage::files::LocalFileStorage::new(config.storage.data_dir.clone());
+    let marker = quizbank::parser::MarkerClient::new(quizbank::parser::MarkerConfig {
+        base_url: config.parser.base_url.clone(),
+        timeout_seconds: config.parser.timeout_seconds,
+    })?;
     let llm = quizbank::llm::OllamaClient::new(quizbank::llm::OllamaConfig {
         base_url: config.llm.base_url.clone(),
         api_key: config.llm.api_key.clone(),
@@ -27,7 +31,14 @@ async fn main() -> Result<(), error::AppError> {
         config.limits.parse_concurrency,
         config.limits.llm_concurrency,
     );
-    quizbank::worker::spawn_worker(pool.clone(), files, Some(llm), limits, receiver);
+    quizbank::worker::spawn_worker(
+        pool.clone(),
+        files,
+        Some(marker),
+        Some(llm),
+        limits,
+        receiver,
+    );
     quizbank::worker::recover_startup_queue(pool.clone(), &queue).await?;
     let app = app::build_router_with_state(quizbank::state::AppState::new(
         pool,
