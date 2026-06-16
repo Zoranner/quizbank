@@ -14,9 +14,14 @@ async fn main() -> Result<(), error::AppError> {
     )
     .await?;
     sqlx::migrate!("../../migrations").run(&pool).await?;
+    let (queue, receiver) =
+        quizbank::worker::ProcessingQueue::new(config.worker.max_concurrent_documents.max(1));
+    quizbank::worker::spawn_worker(pool.clone(), receiver);
+    quizbank::worker::recover_startup_queue(pool.clone(), &queue).await?;
     let app = app::build_router_with_state(quizbank::state::AppState::new(
         pool,
         config.storage.data_dir.clone(),
+        queue,
     ));
     let listener = tokio::net::TcpListener::bind(config.server.bind).await?;
     tracing::info!("quizbank listening on {}", listener.local_addr()?);

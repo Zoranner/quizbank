@@ -41,7 +41,7 @@ pub fn router_with_state(state: AppState) -> Router {
             "/{document_id}/chunks",
             get(list_document_chunks_with_state),
         )
-        .route("/{document_id}/parse", post(parse_document))
+        .route("/{document_id}/parse", post(parse_document_with_state))
         .route("/{document_id}/generate", post(generate_questions))
         .with_state(state)
 }
@@ -206,6 +206,30 @@ async fn parse_document(
     )
 }
 
+async fn parse_document_with_state(
+    State(state): State<AppState>,
+    Path(document_id): Path<String>,
+) -> Result<Json<DocumentStatusResponse>, ApiError> {
+    let repository = DocumentRepository::new(state.pool);
+    let document = repository
+        .update_status(&document_id, DocumentStatus::Parsing)
+        .await?
+        .ok_or(ApiError::DocumentNotFound)?;
+    state
+        .queue
+        .enqueue(crate::worker::ProcessingJob::new(
+            document.id.clone(),
+            crate::worker::ProcessingType::ParseDocument,
+        ))
+        .await
+        .map_err(|_| ApiError::QueueClosed)?;
+
+    Ok(Json(DocumentStatusResponse {
+        document_id: document.id,
+        status: DocumentStatusDto::Parsing,
+    }))
+}
+
 async fn generate_questions(
     Path(document_id): Path<String>,
 ) -> (StatusCode, Json<DocumentStatusResponse>) {
@@ -282,6 +306,8 @@ enum ApiError {
     Chunks(#[from] ChunkRepositoryError),
     #[error(transparent)]
     Files(#[from] FileStorageError),
+    #[error("processing queue is closed")]
+    QueueClosed,
 }
 
 impl axum::response::IntoResponse for ApiError {
@@ -296,6 +322,11 @@ impl axum::response::IntoResponse for ApiError {
                 StatusCode::NOT_FOUND,
                 "document_not_found",
                 "document not found".to_owned(),
+            ),
+            Self::QueueClosed => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "queue_closed",
+                "processing queue is closed".to_owned(),
             ),
             other => (
                 StatusCode::INTERNAL_SERVER_ERROR,

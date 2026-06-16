@@ -1,14 +1,8 @@
-#[path = "../src/pipeline/mod.rs"]
-mod pipeline;
-
-#[path = "../src/worker/mod.rs"]
-mod worker;
-
-use pipeline::{
+use quizbank::pipeline::{
     build_chunks, generate_questions, parse_document, BuildChunksInput, GenerateQuestionsInput,
     ParseDocumentInput,
 };
-use worker::{
+use quizbank::worker::{
     recovery_action_for_status, retry_process, DocumentStatus, ProcessingJob, ProcessingQueue,
     ProcessingType, RecoveryAction, MAX_PROCESS_ATTEMPTS,
 };

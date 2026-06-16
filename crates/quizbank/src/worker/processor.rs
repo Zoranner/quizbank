@@ -1,5 +1,15 @@
 use std::future::Future;
 
+use sqlx::PgPool;
+use tokio::sync::mpsc;
+
+use crate::domain::document::DocumentStatus as DomainDocumentStatus;
+use crate::pipeline::chunk::{build_chunks, BuildChunksInput};
+use crate::pipeline::parse::{parse_document, ParseDocumentInput};
+use crate::storage::chunks::ChunkRepository;
+use crate::storage::documents::DocumentRepository;
+use crate::storage::questions::QuestionRepository;
+
 use super::queue::{ProcessingJob, ProcessingType};
 use super::MAX_PROCESS_ATTEMPTS;
 
@@ -12,6 +22,131 @@ pub enum DocumentStatus {
     Chunked,
     Generating,
     Generated,
+}
+
+pub async fn recover_startup_queue(
+    pool: PgPool,
+    queue: &crate::worker::ProcessingQueue,
+) -> Result<(), WorkerError> {
+    let documents = DocumentRepository::new(pool.clone())
+        .documents_for_startup_recovery_decision()
+        .await?;
+
+    for document in documents {
+        match recovery_action_for_status(document.status.into()) {
+            RecoveryAction::Enqueue(process_type) => {
+                queue
+                    .enqueue(ProcessingJob::new(document.id, process_type))
+                    .await?;
+            }
+            RecoveryAction::CleanChunksAndQuestionsThenEnqueue(process_type) => {
+                QuestionRepository::new(pool.clone())
+                    .delete_by_document(&document.id)
+                    .await?;
+                ChunkRepository::new(pool.clone())
+                    .delete_by_document(&document.id)
+                    .await?;
+                queue
+                    .enqueue(ProcessingJob::new(document.id, process_type))
+                    .await?;
+            }
+            RecoveryAction::DoNotEnqueue => {}
+        }
+    }
+
+    Ok(())
+}
+
+pub fn spawn_worker(pool: PgPool, mut receiver: mpsc::Receiver<ProcessingJob>) {
+    tokio::spawn(async move {
+        while let Some(job) = receiver.recv().await {
+            if let Err(error) = process_job(pool.clone(), job).await {
+                tracing::error!(error = %error, "background job failed");
+            }
+        }
+    });
+}
+
+async fn process_job(pool: PgPool, job: ProcessingJob) -> Result<(), WorkerError> {
+    match job.process_type {
+        ProcessingType::ParseDocument => {
+            let repository = DocumentRepository::new(pool.clone());
+            repository
+                .update_status(&job.document_id, DomainDocumentStatus::Parsing)
+                .await?;
+            retry_process(&job, || {
+                parse_document(ParseDocumentInput::new(&job.document_id))
+            })
+            .await?;
+            repository
+                .update_status(&job.document_id, DomainDocumentStatus::Parsed)
+                .await?;
+            process_build_chunks(
+                pool,
+                ProcessingJob::new(job.document_id, ProcessingType::BuildChunks),
+            )
+            .await?;
+        }
+        ProcessingType::BuildChunks => process_build_chunks(pool, job).await?,
+        ProcessingType::GenerateQuestions => {
+            tracing::warn!(
+                document_id = %job.document_id,
+                "generate_questions worker is not implemented yet"
+            );
+        }
+    }
+
+    Ok(())
+}
+
+async fn process_build_chunks(pool: PgPool, job: ProcessingJob) -> Result<(), WorkerError> {
+    let repository = DocumentRepository::new(pool);
+    repository
+        .update_status(&job.document_id, DomainDocumentStatus::Chunking)
+        .await?;
+    retry_process(&job, || {
+        build_chunks(BuildChunksInput::new(&job.document_id))
+    })
+    .await?;
+    repository
+        .update_status(&job.document_id, DomainDocumentStatus::Chunked)
+        .await?;
+
+    Ok(())
+}
+
+impl From<DomainDocumentStatus> for DocumentStatus {
+    fn from(status: DomainDocumentStatus) -> Self {
+        match status {
+            DomainDocumentStatus::Uploaded => Self::Uploaded,
+            DomainDocumentStatus::Parsing => Self::Parsing,
+            DomainDocumentStatus::Parsed => Self::Parsed,
+            DomainDocumentStatus::Chunking => Self::Chunking,
+            DomainDocumentStatus::Chunked => Self::Chunked,
+            DomainDocumentStatus::Generating => Self::Generating,
+            DomainDocumentStatus::Generated => Self::Generated,
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum WorkerError {
+    #[error(transparent)]
+    Documents(#[from] crate::storage::documents::DocumentRepositoryError),
+    #[error(transparent)]
+    Chunks(#[from] crate::storage::chunks::ChunkRepositoryError),
+    #[error(transparent)]
+    Questions(#[from] crate::storage::questions::QuestionRepositoryError),
+    #[error(transparent)]
+    Pipeline(#[from] crate::pipeline::parse::PipelineError),
+    #[error("processing queue is closed")]
+    QueueClosed,
+}
+
+impl From<mpsc::error::SendError<ProcessingJob>> for WorkerError {
+    fn from(_: mpsc::error::SendError<ProcessingJob>) -> Self {
+        Self::QueueClosed
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

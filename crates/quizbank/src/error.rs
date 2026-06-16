@@ -11,6 +11,8 @@ pub enum AppError {
     Sqlx(#[from] sqlx::Error),
     #[error(transparent)]
     Migrate(#[from] sqlx::migrate::MigrateError),
+    #[error(transparent)]
+    Worker(#[from] quizbank::worker::WorkerError),
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
 }
