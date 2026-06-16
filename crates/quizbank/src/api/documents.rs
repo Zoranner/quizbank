@@ -19,13 +19,13 @@ pub fn router() -> Router {
         .route("/{document_id}/generate", post(generate_questions))
 }
 
-async fn upload_document() -> (StatusCode, Json<DocumentStatusResponse>) {
+async fn upload_document() -> (StatusCode, Json<DocumentResponse>) {
     (
         StatusCode::NOT_IMPLEMENTED,
-        Json(DocumentStatusResponse {
-            document_id: String::new(),
-            status: DocumentStatusDto::Uploaded,
-        }),
+        Json(document_placeholder(
+            String::new(),
+            DocumentStatusDto::Uploaded,
+        )),
     )
 }
 
@@ -36,15 +36,13 @@ async fn list_documents(
     Json(PageResponse::empty(query.page, query.page_size))
 }
 
-async fn get_document(
-    Path(document_id): Path<String>,
-) -> (StatusCode, Json<DocumentStatusResponse>) {
+async fn get_document(Path(document_id): Path<String>) -> (StatusCode, Json<DocumentResponse>) {
     (
         StatusCode::NOT_IMPLEMENTED,
-        Json(DocumentStatusResponse {
+        Json(document_placeholder(
             document_id,
-            status: DocumentStatusDto::Uploaded,
-        }),
+            DocumentStatusDto::Uploaded,
+        )),
     )
 }
 
@@ -85,4 +83,14 @@ async fn generate_questions(
             status: DocumentStatusDto::Generating,
         }),
     )
+}
+
+fn document_placeholder(document_id: String, status: DocumentStatusDto) -> DocumentResponse {
+    DocumentResponse {
+        document_id,
+        file_name: String::new(),
+        status,
+        created_at: None,
+        updated_at: None,
+    }
 }

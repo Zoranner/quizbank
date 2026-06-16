@@ -112,22 +112,54 @@ mod tests {
         assert_eq!(payload["error"]["message"], "route not found");
     }
 
-    #[test]
-    fn document_upload_response_has_no_duplicate_or_task_fields() {
-        let response = api::dto::DocumentResponse {
-            document_id: "a".repeat(64),
-            file_name: "example.pdf".to_owned(),
-            status: api::dto::DocumentStatusDto::Uploaded,
-            created_at: None,
-            updated_at: None,
-        };
+    #[tokio::test]
+    async fn document_upload_response_has_document_shape_without_extra_fields() {
+        let response = build_router()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/documents")
+                    .body(Body::empty())
+                    .expect("request should build"),
+            )
+            .await
+            .expect("request should succeed");
 
-        let payload = serde_json::to_value(response).expect("response should serialize");
+        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body should be readable");
+        let payload: Value = serde_json::from_slice(&body).expect("body should be json");
 
         assert!(payload.get("duplicated").is_none());
         assert!(payload.get("task_id").is_none());
-        assert_eq!(payload["document_id"], "a".repeat(64));
-        assert_eq!(payload["file_name"], "example.pdf");
+        assert!(payload.get("document_id").is_some());
+        assert!(payload.get("file_name").is_some());
+        assert_eq!(payload["status"], "uploaded");
+    }
+
+    #[tokio::test]
+    async fn document_detail_response_has_document_shape() {
+        let response = build_router()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/documents/example")
+                    .body(Body::empty())
+                    .expect("request should build"),
+            )
+            .await
+            .expect("request should succeed");
+
+        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body should be readable");
+        let payload: Value = serde_json::from_slice(&body).expect("body should be json");
+
+        assert_eq!(payload["document_id"], "example");
+        assert!(payload.get("file_name").is_some());
         assert_eq!(payload["status"], "uploaded");
     }
 }

@@ -156,7 +156,7 @@ impl DocumentRepository {
         Ok(result.rows_affected() > 0)
     }
 
-    pub async fn documents_for_startup_recovery(
+    pub async fn documents_for_startup_recovery_decision(
         &self,
     ) -> Result<Vec<Document>, DocumentRepositoryError> {
         let rows = sqlx::query_as::<_, DocumentRow>(
