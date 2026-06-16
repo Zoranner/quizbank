@@ -42,7 +42,10 @@ pub fn router_with_state(state: AppState) -> Router {
             get(list_document_chunks_with_state),
         )
         .route("/{document_id}/parse", post(parse_document_with_state))
-        .route("/{document_id}/generate", post(generate_questions))
+        .route(
+            "/{document_id}/generate",
+            post(generate_questions_with_state),
+        )
         .with_state(state)
 }
 
@@ -242,6 +245,42 @@ async fn generate_questions(
     )
 }
 
+async fn generate_questions_with_state(
+    State(state): State<AppState>,
+    Path(document_id): Path<String>,
+) -> Result<Json<DocumentStatusResponse>, ApiError> {
+    let documents = DocumentRepository::new(state.pool.clone());
+    documents
+        .find_by_id(&document_id)
+        .await?
+        .ok_or(ApiError::DocumentNotFound)?;
+
+    let chunks = ChunkRepository::new(state.pool.clone())
+        .list_by_document(&document_id)
+        .await?;
+    if chunks.is_empty() {
+        return Err(ApiError::DocumentNotChunked);
+    }
+
+    let document = documents
+        .update_status(&document_id, DocumentStatus::Generating)
+        .await?
+        .ok_or(ApiError::DocumentNotFound)?;
+    state
+        .queue
+        .enqueue(crate::worker::ProcessingJob::new(
+            document.id.clone(),
+            crate::worker::ProcessingType::GenerateQuestions,
+        ))
+        .await
+        .map_err(|_| ApiError::QueueClosed)?;
+
+    Ok(Json(DocumentStatusResponse {
+        document_id: document.id,
+        status: DocumentStatusDto::Generating,
+    }))
+}
+
 fn document_placeholder(document_id: String, status: DocumentStatusDto) -> DocumentResponse {
     DocumentResponse {
         document_id,
@@ -300,6 +339,8 @@ enum ApiError {
     MissingFile,
     #[error("document not found")]
     DocumentNotFound,
+    #[error("document has no chunks")]
+    DocumentNotChunked,
     #[error(transparent)]
     Documents(#[from] DocumentRepositoryError),
     #[error(transparent)]
@@ -322,6 +363,11 @@ impl axum::response::IntoResponse for ApiError {
                 StatusCode::NOT_FOUND,
                 "document_not_found",
                 "document not found".to_owned(),
+            ),
+            Self::DocumentNotChunked => (
+                StatusCode::CONFLICT,
+                "document_not_chunked",
+                "document has no chunks".to_owned(),
             ),
             Self::QueueClosed => (
                 StatusCode::INTERNAL_SERVER_ERROR,

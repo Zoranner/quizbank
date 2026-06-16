@@ -5,6 +5,7 @@ use tokio::sync::mpsc;
 
 use crate::domain::document::DocumentStatus as DomainDocumentStatus;
 use crate::pipeline::chunk::{build_chunks_from_storage, BuildChunksInput};
+use crate::pipeline::generate::generate_questions_from_chunks;
 use crate::pipeline::parse::{parse_document_from_storage, ParseDocumentInput};
 use crate::storage::chunks::ChunkRepository;
 use crate::storage::documents::DocumentRepository;
@@ -98,12 +99,7 @@ async fn process_job(
             .await?;
         }
         ProcessingType::BuildChunks => process_build_chunks(pool, files, job).await?,
-        ProcessingType::GenerateQuestions => {
-            tracing::warn!(
-                document_id = %job.document_id,
-                "generate_questions worker is not implemented yet"
-            );
-        }
+        ProcessingType::GenerateQuestions => process_generate_questions(pool, job).await?,
     }
 
     Ok(())
@@ -132,6 +128,31 @@ async fn process_build_chunks(
         .await?;
     documents
         .update_status(&job.document_id, DomainDocumentStatus::Chunked)
+        .await?;
+
+    Ok(())
+}
+
+async fn process_generate_questions(pool: PgPool, job: ProcessingJob) -> Result<(), WorkerError> {
+    let documents = DocumentRepository::new(pool.clone());
+    documents
+        .update_status(&job.document_id, DomainDocumentStatus::Generating)
+        .await?;
+    let chunks = ChunkRepository::new(pool.clone())
+        .list_by_document(&job.document_id)
+        .await?;
+    let questions = retry_process(&job, || async {
+        Ok::<_, crate::pipeline::parse::PipelineError>(generate_questions_from_chunks(
+            &job.document_id,
+            &chunks,
+        ))
+    })
+    .await?;
+    let repository = QuestionRepository::new(pool);
+    repository.delete_by_document(&job.document_id).await?;
+    repository.insert_many(&questions).await?;
+    documents
+        .update_status(&job.document_id, DomainDocumentStatus::Generated)
         .await?;
 
     Ok(())
