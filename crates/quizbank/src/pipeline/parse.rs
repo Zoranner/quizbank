@@ -55,6 +55,8 @@ pub enum PipelineError {
     InvalidUtf8(String),
     #[error("json error: {0}")]
     Json(String),
+    #[error("llm error: {0}")]
+    Llm(String),
 }
 
 impl From<std::string::FromUtf8Error> for PipelineError {

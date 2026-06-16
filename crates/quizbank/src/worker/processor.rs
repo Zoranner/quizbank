@@ -4,8 +4,9 @@ use sqlx::PgPool;
 use tokio::sync::mpsc;
 
 use crate::domain::document::DocumentStatus as DomainDocumentStatus;
+use crate::llm::OllamaClient;
 use crate::pipeline::chunk::{build_chunks_from_storage, BuildChunksInput};
-use crate::pipeline::generate::generate_questions_from_chunks;
+use crate::pipeline::generate::{generate_questions_for_chunks, generate_questions_from_chunks};
 use crate::pipeline::parse::{parse_document_from_storage, ParseDocumentInput};
 use crate::storage::chunks::ChunkRepository;
 use crate::storage::documents::DocumentRepository;
@@ -62,11 +63,12 @@ pub async fn recover_startup_queue(
 pub fn spawn_worker(
     pool: PgPool,
     files: LocalFileStorage,
+    llm: Option<OllamaClient>,
     mut receiver: mpsc::Receiver<ProcessingJob>,
 ) {
     tokio::spawn(async move {
         while let Some(job) = receiver.recv().await {
-            if let Err(error) = process_job(pool.clone(), files.clone(), job).await {
+            if let Err(error) = process_job(pool.clone(), files.clone(), llm.clone(), job).await {
                 tracing::error!(error = %error, "background job failed");
             }
         }
@@ -76,6 +78,7 @@ pub fn spawn_worker(
 async fn process_job(
     pool: PgPool,
     files: LocalFileStorage,
+    llm: Option<OllamaClient>,
     job: ProcessingJob,
 ) -> Result<(), WorkerError> {
     match job.process_type {
@@ -99,7 +102,7 @@ async fn process_job(
             .await?;
         }
         ProcessingType::BuildChunks => process_build_chunks(pool, files, job).await?,
-        ProcessingType::GenerateQuestions => process_generate_questions(pool, job).await?,
+        ProcessingType::GenerateQuestions => process_generate_questions(pool, llm, job).await?,
     }
 
     Ok(())
@@ -133,7 +136,11 @@ async fn process_build_chunks(
     Ok(())
 }
 
-async fn process_generate_questions(pool: PgPool, job: ProcessingJob) -> Result<(), WorkerError> {
+async fn process_generate_questions(
+    pool: PgPool,
+    llm: Option<OllamaClient>,
+    job: ProcessingJob,
+) -> Result<(), WorkerError> {
     let documents = DocumentRepository::new(pool.clone());
     documents
         .update_status(&job.document_id, DomainDocumentStatus::Generating)
@@ -141,13 +148,17 @@ async fn process_generate_questions(pool: PgPool, job: ProcessingJob) -> Result<
     let chunks = ChunkRepository::new(pool.clone())
         .list_by_document(&job.document_id)
         .await?;
-    let questions = retry_process(&job, || async {
-        Ok::<_, crate::pipeline::parse::PipelineError>(generate_questions_from_chunks(
-            &job.document_id,
-            &chunks,
-        ))
-    })
-    .await?;
+    let questions = if let Some(llm) = llm {
+        retry_process(&job, || {
+            generate_questions_for_chunks(&job.document_id, &chunks, &llm)
+        })
+        .await?
+    } else {
+        retry_process(&job, || async {
+            Ok::<_, WorkerError>(generate_questions_from_chunks(&job.document_id, &chunks))
+        })
+        .await?
+    };
     let repository = QuestionRepository::new(pool);
     repository.delete_by_document(&job.document_id).await?;
     repository.insert_many(&questions).await?;

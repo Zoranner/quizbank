@@ -1,6 +1,7 @@
 use super::parse::PipelineError;
 use crate::domain::chunk::Chunk;
 use crate::domain::question::{NewQuestion, QuestionStatus};
+use crate::llm::{LlmError, OllamaClient};
 use serde_json::json;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,6 +52,30 @@ pub fn generate_questions_from_chunks(document_id: &str, chunks: &[Chunk]) -> Ve
             }
         })
         .collect()
+}
+
+pub async fn generate_questions_for_chunks(
+    document_id: &str,
+    chunks: &[Chunk],
+    llm: &OllamaClient,
+) -> Result<Vec<NewQuestion>, PipelineError> {
+    let mut questions = Vec::new();
+
+    for chunk in chunks
+        .iter()
+        .filter(|chunk| chunk.document_id == document_id)
+        .filter(|chunk| !chunk.content.trim().is_empty())
+    {
+        questions.extend(llm.generate_questions_for_chunk(chunk).await?);
+    }
+
+    Ok(questions)
+}
+
+impl From<LlmError> for PipelineError {
+    fn from(error: LlmError) -> Self {
+        Self::Llm(error.to_string())
+    }
 }
 
 #[cfg(test)]
