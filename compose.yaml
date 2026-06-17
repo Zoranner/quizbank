@@ -15,6 +15,28 @@ services:
       timeout: 5s
       retries: 20
 
+  marker:
+    build:
+      context: ./services/marker-api
+      dockerfile: Dockerfile
+    environment:
+      TORCH_DEVICE: "${MARKER_TORCH_DEVICE:-cpu}"
+    ports:
+      - "8000:8000"
+    volumes:
+      - marker-cache:/root/.cache
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5).read()",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
   quizbank:
     build:
       context: .
@@ -22,15 +44,14 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      marker:
+        condition: service_healthy
     environment:
       QUIZBANK_BIND: 0.0.0.0:8080
       RUST_LOG: quizbank=info,tower_http=info
       DATABASE_URL: postgres://quizbank:quizbank@postgres:5432/quizbank
       QUIZBANK_DATA_DIR: /app/data
-      # Marker is an external dependency. Start a compatible Marker HTTP service separately
-      # and override MARKER_BASE_URL when it is not reachable from the container host.
-      MARKER_ENABLED: "${MARKER_ENABLED:-false}"
-      MARKER_BASE_URL: "${MARKER_BASE_URL:-http://host.docker.internal:8000}"
+      MARKER_BASE_URL: "${MARKER_BASE_URL:-http://marker:8000}"
       MARKER_TIMEOUT_SECONDS: "${MARKER_TIMEOUT_SECONDS:-600}"
       OLLAMA_BASE_URL: http://ollama:11434/v1
       OLLAMA_API_KEY: ollama
@@ -52,5 +73,6 @@ services:
 
 volumes:
   postgres-data:
+  marker-cache:
   quizbank-data:
   ollama-data:

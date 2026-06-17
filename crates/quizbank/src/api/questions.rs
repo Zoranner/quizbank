@@ -61,10 +61,12 @@ async fn list_questions_with_state(
     let page = query.page.unwrap_or(1);
     let page_size = query.page_size.unwrap_or(20);
     let repository = QuestionRepository::new(state.pool);
-    let questions = repository.list(to_storage_query(query)).await?;
+    let storage_query = to_storage_query(query);
+    let total = repository.count(storage_query.clone()).await?;
+    let questions = repository.list(storage_query).await?;
 
     Ok(Json(PageResponse {
-        total: questions.len() as u64,
+        total,
         items: questions.into_iter().map(Into::into).collect(),
         page,
         page_size,

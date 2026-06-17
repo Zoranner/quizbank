@@ -33,7 +33,6 @@ pub struct StorageConfig {
 
 #[derive(Debug, Clone)]
 pub struct ServiceConfig {
-    pub enabled: bool,
     pub base_url: String,
     pub timeout_seconds: u64,
 }
@@ -89,7 +88,6 @@ impl AppConfig {
                 )),
             },
             parser: ServiceConfig {
-                enabled: parse_env(&vars, "MARKER_ENABLED", defaults.parser.enabled)?,
                 base_url: string_env(&vars, "MARKER_BASE_URL", defaults.parser.base_url),
                 timeout_seconds: parse_env(
                     &vars,
@@ -134,7 +132,6 @@ impl AppConfig {
         tracing::info!(
             database_url = %self.database.url,
             data_dir = %self.storage.data_dir.display(),
-            parser_enabled = self.parser.enabled,
             parser_base_url = %self.parser.base_url,
             parser_timeout_seconds = self.parser.timeout_seconds,
             llm_base_url = %self.llm.base_url,
@@ -202,7 +199,6 @@ impl Default for AppConfig {
                 data_dir: PathBuf::from("/app/data"),
             },
             parser: ServiceConfig {
-                enabled: false,
                 base_url: "http://marker:8000".to_owned(),
                 timeout_seconds: 600,
             },
@@ -233,7 +229,7 @@ mod tests {
         let config = AppConfig::default();
 
         assert_eq!(config.server.bind.port(), 8080);
-        assert!(!config.parser.enabled);
+        assert_eq!(config.parser.base_url, "http://marker:8000");
         assert_eq!(config.worker.max_concurrent_documents, 10);
         assert_eq!(config.limits.parse_concurrency, 2);
         assert_eq!(config.limits.llm_concurrency, 1);
@@ -246,7 +242,6 @@ mod tests {
             ("QUIZBANK_BIND", "127.0.0.1:18080"),
             ("DATABASE_URL", "postgres://local/test"),
             ("QUIZBANK_DATA_DIR", "C:/quizbank-data"),
-            ("MARKER_ENABLED", "true"),
             ("MARKER_BASE_URL", "http://localhost:18000"),
             ("MARKER_TIMEOUT_SECONDS", "42"),
             ("OLLAMA_BASE_URL", "http://localhost:11434/v1"),
@@ -263,7 +258,6 @@ mod tests {
         assert_eq!(config.server.bind.to_string(), "127.0.0.1:18080");
         assert_eq!(config.database.url, "postgres://local/test");
         assert_eq!(config.storage.data_dir, PathBuf::from("C:/quizbank-data"));
-        assert!(config.parser.enabled);
         assert_eq!(config.parser.base_url, "http://localhost:18000");
         assert_eq!(config.parser.timeout_seconds, 42);
         assert_eq!(config.llm.base_url, "http://localhost:11434/v1");

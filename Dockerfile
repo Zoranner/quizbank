@@ -3,6 +3,7 @@ FROM rust:1-bookworm AS builder
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
+COPY migrations ./migrations
 RUN cargo build --release -p quizbank
 
 FROM debian:bookworm-slim
@@ -14,4 +15,3 @@ USER app
 
 EXPOSE 8080
 CMD ["quizbank"]
-

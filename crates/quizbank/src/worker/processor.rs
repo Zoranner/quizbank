@@ -232,20 +232,34 @@ async fn process_generate_questions(
     let chunks = ChunkRepository::new(pool.clone())
         .list_by_document(&job.document_id)
         .await?;
-    let questions = if let Some(llm) = llm {
-        retry_process(&job, || {
-            generate_questions_for_chunks(&job.document_id, &chunks, &llm)
-        })
-        .await?
-    } else {
-        retry_process(&job, || async {
-            Ok::<_, WorkerError>(generate_questions_from_chunks(&job.document_id, &chunks))
-        })
-        .await?
-    };
     let repository = QuestionRepository::new(pool);
-    repository.delete_by_document(&job.document_id).await?;
-    repository.insert_many(&questions).await?;
+    let mut questions = Vec::new();
+    for step in generate_questions_steps() {
+        match step {
+            GenerateQuestionsStep::DeleteExisting => {
+                repository.delete_by_document(&job.document_id).await?;
+            }
+            GenerateQuestionsStep::BuildNew => {
+                questions = if let Some(llm) = llm.as_ref() {
+                    retry_process(&job, || {
+                        generate_questions_for_chunks(&job.document_id, &chunks, llm)
+                    })
+                    .await?
+                } else {
+                    retry_process(&job, || async {
+                        Ok::<_, WorkerError>(generate_questions_from_chunks(
+                            &job.document_id,
+                            &chunks,
+                        ))
+                    })
+                    .await?
+                };
+            }
+            GenerateQuestionsStep::InsertNew => {
+                repository.insert_many(&questions).await?;
+            }
+        }
+    }
     documents
         .update_status(&job.document_id, DomainDocumentStatus::Generated)
         .await?;
@@ -294,6 +308,21 @@ pub enum RecoveryAction {
     Enqueue(ProcessingType),
     CleanChunksAndQuestionsThenEnqueue(ProcessingType),
     DoNotEnqueue,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GenerateQuestionsStep {
+    DeleteExisting,
+    BuildNew,
+    InsertNew,
+}
+
+fn generate_questions_steps() -> [GenerateQuestionsStep; 3] {
+    [
+        GenerateQuestionsStep::DeleteExisting,
+        GenerateQuestionsStep::BuildNew,
+        GenerateQuestionsStep::InsertNew,
+    ]
 }
 
 pub fn recovery_action_for_status(status: DocumentStatus) -> RecoveryAction {
@@ -411,5 +440,25 @@ mod tests {
             .expect("second job should start before first job finishes");
 
         first_job_can_finish.notify_one();
+    }
+
+    #[test]
+    fn generating_status_waits_for_user_to_trigger_generation_after_restart() {
+        assert_eq!(
+            recovery_action_for_status(DocumentStatus::Generating),
+            RecoveryAction::DoNotEnqueue
+        );
+    }
+
+    #[test]
+    fn generate_questions_deletes_existing_questions_before_inserting_new_questions() {
+        assert_eq!(
+            generate_questions_steps(),
+            [
+                GenerateQuestionsStep::DeleteExisting,
+                GenerateQuestionsStep::BuildNew,
+                GenerateQuestionsStep::InsertNew
+            ]
+        );
     }
 }

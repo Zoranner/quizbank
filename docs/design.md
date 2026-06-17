@@ -4,7 +4,7 @@
 
 本服务用于个人离线生成题库：导入文档，解析内容，切分片段，调用本地大模型生成试题。
 
-项目周期按一周控制，设计优先简洁、可实现、少表、少部署组件。Rust 服务负责 API、进程内处理队列、后台执行和数据管理；文档解析由本地 Marker 服务提供；大模型由本地 Ollama 或兼容服务提供。
+项目周期按一周控制，设计优先简洁、可实现、少表、少部署组件。Rust 服务负责 API、进程内处理队列、后台执行和数据管理；文档解析由本仓库 Compose 中的 Marker sidecar 提供；大模型由本地 Ollama 或兼容服务提供。
 
 ## 目标
 
@@ -42,7 +42,7 @@ Client
 运行组件：
 
 - `quizbank`：Rust 服务，包含 API 和后台处理 worker。
-- `marker`：Marker 本地解析服务。
+- `marker`：本仓库提供的 Marker HTTP sidecar，包装本地 Marker 能力并固定 `/marker` 契约。
 - `ollama`：本地大模型服务。
 - `postgres`：业务数据库。
 - `data/`：本地文件存储目录。
@@ -374,7 +374,7 @@ services:
     image: postgres
 
   marker:
-    image: marker
+    build: ./services/marker-api
 
   ollama:
     image: ollama/ollama

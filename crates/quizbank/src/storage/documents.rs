@@ -18,6 +18,28 @@ pub struct DocumentListQuery {
     pub page_size: i64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FindOrInsertDocumentResult {
+    pub document: Document,
+    pub inserted: bool,
+}
+
+impl FindOrInsertDocumentResult {
+    pub fn inserted(document: Document) -> Self {
+        Self {
+            document,
+            inserted: true,
+        }
+    }
+
+    pub fn existing(document: Document) -> Self {
+        Self {
+            document,
+            inserted: false,
+        }
+    }
+}
+
 impl Default for DocumentListQuery {
     fn default() -> Self {
         Self {
@@ -71,15 +93,16 @@ impl DocumentRepository {
     pub async fn find_or_insert(
         &self,
         document: &NewDocument,
-    ) -> Result<Document, DocumentRepositoryError> {
+    ) -> Result<FindOrInsertDocumentResult, DocumentRepositoryError> {
         match self.insert(document).await {
-            Ok(inserted) => Ok(inserted),
+            Ok(inserted) => Ok(FindOrInsertDocumentResult::inserted(inserted)),
             Err(DocumentRepositoryError::Sqlx(sqlx::Error::Database(error)))
                 if error.is_unique_violation() =>
             {
-                self.find_by_id(&document.id).await?.ok_or_else(|| {
+                let existing = self.find_by_id(&document.id).await?.ok_or_else(|| {
                     DocumentRepositoryError::MissingAfterConflict(document.id.clone())
-                })
+                })?;
+                Ok(FindOrInsertDocumentResult::existing(existing))
             }
             Err(error) => Err(error),
         }
@@ -145,6 +168,32 @@ impl DocumentRepository {
         };
 
         rows.into_iter().map(TryInto::try_into).collect()
+    }
+
+    pub async fn count(&self, query: DocumentListQuery) -> Result<u64, DocumentRepositoryError> {
+        let total = if let Some(status) = query.status {
+            sqlx::query_scalar::<_, i64>(
+                r#"
+                SELECT COUNT(*)
+                FROM documents
+                WHERE status = $1
+                "#,
+            )
+            .bind(status.as_str())
+            .fetch_one(&self.pool)
+            .await?
+        } else {
+            sqlx::query_scalar::<_, i64>(
+                r#"
+                SELECT COUNT(*)
+                FROM documents
+                "#,
+            )
+            .fetch_one(&self.pool)
+            .await?
+        };
+
+        Ok(total as u64)
     }
 
     pub async fn delete(&self, id: &str) -> Result<bool, DocumentRepositoryError> {
@@ -218,5 +267,47 @@ mod tests {
         assert_eq!(query.status, None);
         assert_eq!(query.page, 1);
         assert_eq!(query.page_size, 20);
+    }
+
+    #[test]
+    fn find_or_insert_result_marks_inserted_document() {
+        let document = Document {
+            id: "doc-a".to_owned(),
+            file_name: "a.pdf".to_owned(),
+            status: DocumentStatus::Uploaded,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        };
+
+        let result = FindOrInsertDocumentResult::inserted(document.clone());
+
+        assert!(result.inserted);
+        assert_eq!(result.document, document);
+    }
+
+    #[test]
+    fn find_or_insert_result_marks_existing_document() {
+        let document = Document {
+            id: "doc-a".to_owned(),
+            file_name: "a.pdf".to_owned(),
+            status: DocumentStatus::Uploaded,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        };
+
+        let result = FindOrInsertDocumentResult::existing(document.clone());
+
+        assert!(!result.inserted);
+        assert_eq!(result.document, document);
+    }
+
+    #[tokio::test]
+    async fn repository_exposes_count_for_document_list_filters() {
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgres://quizbank:quizbank@127.0.0.1:1/quizbank")
+            .expect("lazy pool should build");
+        let repository = DocumentRepository::new(pool);
+
+        let _future = repository.count(DocumentListQuery::default());
     }
 }

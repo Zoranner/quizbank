@@ -4,10 +4,10 @@
 
 ## 准备环境
 
-启动 PostgreSQL：
+启动 PostgreSQL 和 Marker：
 
 ```powershell
-docker compose up -d postgres
+docker compose up -d postgres marker
 ```
 
 设置服务环境变量：
@@ -18,16 +18,15 @@ $env:QUIZBANK_DATA_DIR="./data"
 $env:RUST_LOG="quizbank=info,tower_http=info"
 ```
 
-可选启用 Marker。Marker 不由本仓库 compose 管理，请先启动兼容的外部 Marker HTTP 服务，并确认它提供：
+Marker 由本仓库 `services/marker-api` sidecar 提供，并固定暴露：
 
 ```text
 POST {MARKER_BASE_URL}/marker
 ```
 
-然后设置：
+本地直接运行 Rust 服务时设置：
 
 ```powershell
-$env:MARKER_ENABLED="true"
 $env:MARKER_BASE_URL="http://localhost:8000"
 ```
 
@@ -60,7 +59,7 @@ curl.exe http://localhost:8080/health
 
 ## 上传文档
 
-文本或 Markdown 文档适合作为最小样例。默认 `MARKER_ENABLED=false` 时会走本地 UTF-8 解析；如果启用了 Marker，仍需先启动 Marker：
+文本或 Markdown 文档适合作为最小样例，也统一走 Marker 解析：
 
 ```powershell
 Set-Content -LiteralPath .\sample.md -Encoding UTF8 -Value "# 示例材料`n`n这是用于题库生成验收的一段文本。"
@@ -139,7 +138,7 @@ curl.exe "http://localhost:8080/api/questions?document_id=$doc&status=ready"
 
 - PostgreSQL 启动方式。
 - 服务启动命令和环境变量差异。
-- 是否启用 Marker、`MARKER_BASE_URL`、真实文档类型。
+- Marker sidecar 启动方式、`MARKER_BASE_URL`、真实文档类型。
 - 是否启用 Ollama、`OLLAMA_MODEL`。
 - 上传响应中的 `document_id`。
 - 最终文档状态。

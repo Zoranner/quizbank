@@ -164,6 +164,27 @@ impl QuestionRepository {
         rows.into_iter().map(TryInto::try_into).collect()
     }
 
+    pub async fn count(&self, query: QuestionListQuery) -> Result<u64, QuestionRepositoryError> {
+        let status = query.status.map(QuestionStatus::as_str);
+        let total = sqlx::query_scalar::<_, i64>(
+            r#"
+            SELECT COUNT(*)
+            FROM questions
+            JOIN chunks ON chunks.id = questions.chunk_id
+            WHERE ($1::char(64) IS NULL OR chunks.document_id = $1)
+              AND ($2::text IS NULL OR questions.question_type = $2)
+              AND ($3::text IS NULL OR questions.status = $3)
+            "#,
+        )
+        .bind(query.document_id)
+        .bind(query.question_type)
+        .bind(status)
+        .fetch_one(&self.pool)
+        .await?;
+
+        Ok(total as u64)
+    }
+
     pub async fn find_by_id(&self, id: Uuid) -> Result<Option<Question>, QuestionRepositoryError> {
         let row = sqlx::query_as::<_, QuestionRow>(
             r#"
@@ -248,5 +269,15 @@ mod tests {
         assert_eq!(query.status, None);
         assert_eq!(query.page, 1);
         assert_eq!(query.page_size, 20);
+    }
+
+    #[tokio::test]
+    async fn repository_exposes_count_for_question_list_filters() {
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgres://quizbank:quizbank@127.0.0.1:1/quizbank")
+            .expect("lazy pool should build");
+        let repository = QuestionRepository::new(pool);
+
+        let _future = repository.count(QuestionListQuery::default());
     }
 }

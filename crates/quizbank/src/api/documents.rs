@@ -80,23 +80,21 @@ async fn upload_document_with_state(
     let (file_name, bytes) = upload.ok_or(ApiError::MissingFile)?;
     let saved = state.files.save_origin_bytes(&bytes).await?;
     let documents = DocumentRepository::new(state.pool.clone());
-    if let Some(document) = documents.find_by_id(&saved.document_id).await? {
-        return Ok((StatusCode::OK, Json(document.into())));
+    let result = documents
+        .find_or_insert(&NewDocument::uploaded(saved.document_id, file_name))
+        .await?;
+    if result.inserted {
+        state
+            .queue
+            .enqueue(crate::worker::ProcessingJob::new(
+                result.document.id.clone(),
+                crate::worker::ProcessingType::ParseDocument,
+            ))
+            .await
+            .map_err(|_| ApiError::QueueClosed)?;
     }
 
-    let document = documents
-        .insert(&NewDocument::uploaded(saved.document_id, file_name))
-        .await?;
-    state
-        .queue
-        .enqueue(crate::worker::ProcessingJob::new(
-            document.id.clone(),
-            crate::worker::ProcessingType::ParseDocument,
-        ))
-        .await
-        .map_err(|_| ApiError::QueueClosed)?;
-
-    Ok((StatusCode::OK, Json(document.into())))
+    Ok((StatusCode::OK, Json(result.document.into())))
 }
 
 async fn list_documents(
@@ -113,16 +111,16 @@ async fn list_documents_with_state(
     let page = query.page.unwrap_or(1);
     let page_size = query.page_size.unwrap_or(20);
     let repository = DocumentRepository::new(state.pool);
-    let documents = repository
-        .list(StorageDocumentListQuery {
-            status: query.status.map(Into::into),
-            page: i64::from(page),
-            page_size: i64::from(page_size),
-        })
-        .await?;
+    let storage_query = StorageDocumentListQuery {
+        status: query.status.map(Into::into),
+        page: i64::from(page),
+        page_size: i64::from(page_size),
+    };
+    let total = repository.count(storage_query.clone()).await?;
+    let documents = repository.list(storage_query).await?;
 
     Ok(Json(PageResponse {
-        total: documents.len() as u64,
+        total,
         items: documents.into_iter().map(Into::into).collect(),
         page,
         page_size,
@@ -204,7 +202,7 @@ async fn list_document_chunks_with_state(
     Ok(Json(PageResponse {
         items,
         page: 1,
-        page_size: total as u32,
+        page_size: total.try_into().unwrap_or(u32::MAX).max(20),
         total,
     }))
 }
