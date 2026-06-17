@@ -2,8 +2,12 @@ mod app;
 mod config;
 mod error;
 
+use tracing_subscriber::fmt::writer::MakeWriterExt;
+
 const LOG_FILE_PREFIX: &str = "";
 const LOG_FILE_SUFFIX: &str = "log";
+const PROCESSING_QUEUE_CAPACITY: usize = 1024;
+const _: () = assert!(PROCESSING_QUEUE_CAPACITY >= 500);
 
 #[tokio::main]
 async fn main() -> Result<(), error::AppError> {
@@ -17,13 +21,18 @@ async fn main() -> Result<(), error::AppError> {
     )
     .await?;
     sqlx::migrate!("../../migrations").run(&pool).await?;
-    let (queue, receiver) =
-        quizbank::worker::ProcessingQueue::new(config.worker.max_concurrent_documents.max(1));
+    let (queue, receiver) = quizbank::worker::ProcessingQueue::new(PROCESSING_QUEUE_CAPACITY);
     let files = quizbank::storage::files::LocalFileStorage::new(config.storage.data_dir.clone());
-    let marker = quizbank::parser::MarkerClient::new(quizbank::parser::MarkerConfig {
-        base_url: config.parser.base_url.clone(),
-        timeout_seconds: config.parser.timeout_seconds,
-    })?;
+    let marker = if config.parser.enabled {
+        Some(quizbank::parser::MarkerClient::new(
+            quizbank::parser::MarkerConfig {
+                base_url: config.parser.base_url.clone(),
+                timeout_seconds: config.parser.timeout_seconds,
+            },
+        )?)
+    } else {
+        None
+    };
     let llm = quizbank::llm::OllamaClient::new(quizbank::llm::OllamaConfig {
         base_url: config.llm.base_url.clone(),
         api_key: config.llm.api_key.clone(),
@@ -34,14 +43,7 @@ async fn main() -> Result<(), error::AppError> {
         config.limits.parse_concurrency,
         config.limits.llm_concurrency,
     );
-    quizbank::worker::spawn_worker(
-        pool.clone(),
-        files,
-        Some(marker),
-        Some(llm),
-        limits,
-        receiver,
-    );
+    quizbank::worker::spawn_worker(pool.clone(), files, marker, Some(llm), limits, receiver);
     quizbank::worker::recover_startup_queue(pool.clone(), &queue).await?;
     let app = app::build_router_with_state(quizbank::state::AppState::new(
         pool,
@@ -63,10 +65,11 @@ fn init_tracing(
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(&config.log_filter));
     let file_appender = build_daily_log_appender(config.storage.data_dir.join("logs"))?;
     let (file_writer, guard) = tracing_appender::non_blocking(file_appender);
+    let writer = file_writer.and(std::io::stdout);
 
     tracing_subscriber::fmt()
         .with_env_filter(env_filter)
-        .with_writer(file_writer)
+        .with_writer(writer)
         .init();
 
     Ok(guard)

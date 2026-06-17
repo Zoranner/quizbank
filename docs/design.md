@@ -228,15 +228,12 @@ generate_questions
 ```text
 queued
 running
-succeeded
-failed
 ```
 
 内存结构：
 
 ```text
 ProcessingQueue
-ProcessingStateMap
 Semaphore(parse)
 Semaphore(llm)
 ```

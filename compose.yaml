@@ -27,8 +27,11 @@ services:
       RUST_LOG: quizbank=info,tower_http=info
       DATABASE_URL: postgres://quizbank:quizbank@postgres:5432/quizbank
       QUIZBANK_DATA_DIR: /app/data
-      MARKER_BASE_URL: http://marker:8000
-      MARKER_TIMEOUT_SECONDS: 600
+      # Marker is an external dependency. Start a compatible Marker HTTP service separately
+      # and override MARKER_BASE_URL when it is not reachable from the container host.
+      MARKER_ENABLED: "${MARKER_ENABLED:-false}"
+      MARKER_BASE_URL: "${MARKER_BASE_URL:-http://host.docker.internal:8000}"
+      MARKER_TIMEOUT_SECONDS: "${MARKER_TIMEOUT_SECONDS:-600}"
       OLLAMA_BASE_URL: http://ollama:11434/v1
       OLLAMA_API_KEY: ollama
       OLLAMA_MODEL: qwen3:8b
@@ -41,10 +44,6 @@ services:
     volumes:
       - quizbank-data:/app/data
 
-  marker:
-    image: marker:latest
-    profiles: ["full"]
-
   ollama:
     image: ollama/ollama
     profiles: ["full"]
@@ -55,4 +54,3 @@ volumes:
   postgres-data:
   quizbank-data:
   ollama-data:
-

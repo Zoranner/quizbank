@@ -8,17 +8,23 @@
 docker compose up -d postgres
 ```
 
+设置本地环境变量：
+
+```powershell
+$env:DATABASE_URL="postgres://quizbank:quizbank@localhost:5432/quizbank"
+$env:QUIZBANK_DATA_DIR="./data"
+```
+
 启动服务：
 
 ```powershell
 cargo run -p quizbank
 ```
 
-默认读取 `.env.example` 中列出的环境变量。常用本地配置：
+默认读取 `.env.example` 中列出的环境变量。启用外部服务时再补充：
 
 ```powershell
-$env:DATABASE_URL="postgres://quizbank:quizbank@localhost:5432/quizbank"
-$env:QUIZBANK_DATA_DIR="./data"
+$env:MARKER_ENABLED="true"
 $env:MARKER_BASE_URL="http://localhost:8000"
 $env:OLLAMA_BASE_URL="http://localhost:11434/v1"
 $env:OLLAMA_MODEL="qwen3:8b"
@@ -29,6 +35,10 @@ $env:OLLAMA_MODEL="qwen3:8b"
 ```text
 data/logs/YYYY-MM-DD.log
 ```
+
+服务日志也会输出到控制台，便于 `cargo run` 和容器日志直接查看启动、请求和后台处理信息。
+
+完整手动验收步骤见 `docs/acceptance.md`。
 
 ## 使用流程
 
@@ -60,6 +70,25 @@ curl.exe "http://localhost:8080/api/questions?document_id={document_id}&status=r
 
 ## 外部服务
 
+### Marker
+
+Marker 作为外部依赖运行，不在 `compose.yaml` 中声明未确认可用的镜像。
+
+默认 `MARKER_ENABLED=false`。此时文本和 Markdown 文件按 UTF-8 本地解析，适合最小本地流程；PDF、PPT、扫描件或其他真实文档需要先按本机可用方式启动兼容的 Marker HTTP 服务，再设置：
+
+```powershell
+$env:MARKER_ENABLED="true"
+$env:MARKER_BASE_URL="http://localhost:8000"
+```
+
+Docker Compose 中的 `quizbank` 服务默认通过 `http://host.docker.internal:8000` 访问宿主机 Marker；如果 Marker 运行在其他地址，启动前覆盖 `MARKER_BASE_URL`：
+
+```powershell
+$env:MARKER_ENABLED="true"
+$env:MARKER_BASE_URL="http://host.docker.internal:8000"
+docker compose up --build quizbank
+```
+
 Marker 解析默认调用：
 
 ```text
@@ -67,6 +96,20 @@ POST {MARKER_BASE_URL}/marker
 ```
 
 请求使用 multipart 字段 `file`。响应 JSON 中需要包含 `markdown`、`content` 或 `text` 字段之一，完整响应会保存为 `parsed.json`。
+
+### Ollama
+
+Ollama 可使用本机服务，也可使用 compose 的 `full` profile：
+
+```powershell
+docker compose --profile full up -d ollama
+```
+
+模型需要提前准备，例如：
+
+```powershell
+ollama pull qwen3:8b
+```
 
 Ollama 生成默认调用：
 

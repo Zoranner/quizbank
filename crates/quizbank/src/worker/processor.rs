@@ -91,27 +91,38 @@ pub fn spawn_worker(
     marker: Option<MarkerClient>,
     llm: Option<OllamaClient>,
     limits: WorkerLimits,
-    mut receiver: mpsc::Receiver<ProcessingJob>,
+    receiver: mpsc::Receiver<ProcessingJob>,
 ) {
     let semaphores = WorkerSemaphores {
         parse: Arc::new(Semaphore::new(limits.parse_concurrency)),
         llm: Arc::new(Semaphore::new(limits.llm_concurrency)),
     };
 
+    spawn_job_dispatcher(receiver, move |job| {
+        process_job(
+            pool.clone(),
+            files.clone(),
+            marker.clone(),
+            llm.clone(),
+            semaphores.clone(),
+            job,
+        )
+    });
+}
+
+fn spawn_job_dispatcher<Handler, Fut>(mut receiver: mpsc::Receiver<ProcessingJob>, handler: Handler)
+where
+    Handler: Fn(ProcessingJob) -> Fut + Clone + Send + 'static,
+    Fut: Future<Output = Result<(), WorkerError>> + Send + 'static,
+{
     tokio::spawn(async move {
         while let Some(job) = receiver.recv().await {
-            if let Err(error) = process_job(
-                pool.clone(),
-                files.clone(),
-                marker.clone(),
-                llm.clone(),
-                semaphores.clone(),
-                job,
-            )
-            .await
-            {
-                tracing::error!(error = %error, "background job failed");
-            }
+            let handler = handler.clone();
+            tokio::spawn(async move {
+                if let Err(error) = handler(job).await {
+                    tracing::error!(error = %error, "background job failed");
+                }
+            });
         }
     });
 }
@@ -335,4 +346,70 @@ where
     }
 
     unreachable!("retry loop always returns within MAX_PROCESS_ATTEMPTS");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+    use std::time::Duration;
+    use tokio::sync::Notify;
+    use tokio::time::timeout;
+
+    #[tokio::test]
+    async fn job_dispatcher_starts_next_job_while_previous_is_running() {
+        let (queue, receiver) = crate::worker::ProcessingQueue::new(8);
+        let started_jobs = Arc::new(AtomicUsize::new(0));
+        let first_job_can_finish = Arc::new(Notify::new());
+        let first_job_started = Arc::new(Notify::new());
+        let second_job_started = Arc::new(Notify::new());
+
+        spawn_job_dispatcher(receiver, {
+            let started_jobs = Arc::clone(&started_jobs);
+            let first_job_can_finish = Arc::clone(&first_job_can_finish);
+            let first_job_started = Arc::clone(&first_job_started);
+            let second_job_started = Arc::clone(&second_job_started);
+
+            move |job| {
+                let started_jobs = Arc::clone(&started_jobs);
+                let first_job_can_finish = Arc::clone(&first_job_can_finish);
+                let first_job_started = Arc::clone(&first_job_started);
+                let second_job_started = Arc::clone(&second_job_started);
+
+                async move {
+                    started_jobs.fetch_add(1, Ordering::SeqCst);
+                    if job.document_id == "doc-a" {
+                        first_job_started.notify_one();
+                        first_job_can_finish.notified().await;
+                    } else {
+                        second_job_started.notify_one();
+                    }
+
+                    Ok(())
+                }
+            }
+        });
+
+        queue
+            .enqueue(ProcessingJob::new("doc-a", ProcessingType::ParseDocument))
+            .await
+            .expect("enqueue first job");
+        timeout(Duration::from_millis(250), first_job_started.notified())
+            .await
+            .expect("first job should start");
+
+        queue
+            .enqueue(ProcessingJob::new("doc-b", ProcessingType::ParseDocument))
+            .await
+            .expect("enqueue second job");
+
+        timeout(Duration::from_millis(250), second_job_started.notified())
+            .await
+            .expect("second job should start before first job finishes");
+
+        first_job_can_finish.notify_one();
+    }
 }
