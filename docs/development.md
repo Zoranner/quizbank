@@ -27,7 +27,7 @@ $env:OLLAMA_MODEL="qwen3:8b"
 服务日志写入：
 
 ```text
-data/logs/quizbank.log
+data/logs/YYYY-MM-DD.log
 ```
 
 ## 使用流程

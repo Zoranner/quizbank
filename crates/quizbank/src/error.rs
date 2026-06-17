@@ -17,6 +17,8 @@ pub enum AppError {
     Llm(#[from] quizbank::llm::LlmError),
     #[error(transparent)]
     Marker(#[from] quizbank::parser::MarkerError),
+    #[error(transparent)]
+    LogAppender(#[from] tracing_appender::rolling::InitError),
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
 }

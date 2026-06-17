@@ -2,6 +2,9 @@ mod app;
 mod config;
 mod error;
 
+const LOG_FILE_PREFIX: &str = "";
+const LOG_FILE_SUFFIX: &str = "log";
+
 #[tokio::main]
 async fn main() -> Result<(), error::AppError> {
     let config = config::AppConfig::from_env()?;
@@ -58,8 +61,7 @@ fn init_tracing(
     std::fs::create_dir_all(config.storage.data_dir.join("logs"))?;
     let env_filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(&config.log_filter));
-    let file_appender =
-        tracing_appender::rolling::never(config.storage.data_dir.join("logs"), "quizbank.log");
+    let file_appender = build_daily_log_appender(config.storage.data_dir.join("logs"))?;
     let (file_writer, guard) = tracing_appender::non_blocking(file_appender);
 
     tracing_subscriber::fmt()
@@ -68,4 +70,51 @@ fn init_tracing(
         .init();
 
     Ok(guard)
+}
+
+fn build_daily_log_appender(
+    log_dir: impl AsRef<std::path::Path>,
+) -> Result<tracing_appender::rolling::RollingFileAppender, tracing_appender::rolling::InitError> {
+    tracing_appender::rolling::RollingFileAppender::builder()
+        .rotation(tracing_appender::rolling::Rotation::DAILY)
+        .filename_prefix(LOG_FILE_PREFIX)
+        .filename_suffix(LOG_FILE_SUFFIX)
+        .build(log_dir)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn daily_log_file_name_is_date_based_and_not_project_name() {
+        let log_dir = std::env::temp_dir().join(format!("daily-log-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&log_dir).expect("log dir should be created");
+
+        let mut appender = build_daily_log_appender(&log_dir).expect("appender should build");
+        writeln!(appender, "test log").expect("log should be written");
+        drop(appender);
+
+        let file_name = std::fs::read_dir(&log_dir)
+            .expect("log dir should be readable")
+            .map(|entry| {
+                entry
+                    .expect("log entry should be readable")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .find(|name| name.ends_with(".log"))
+            .expect("daily log file should exist");
+
+        assert_eq!(file_name.len(), "YYYY-MM-DD.log".len());
+        assert_eq!(&file_name[4..5], "-");
+        assert_eq!(&file_name[7..8], "-");
+        assert!(file_name.ends_with(".log"));
+        assert!(!file_name.contains("quizbank"));
+        assert!(!file_name.contains("quiz-bank"));
+
+        std::fs::remove_dir_all(log_dir).expect("log dir should be removed");
+    }
 }
