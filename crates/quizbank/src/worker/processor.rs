@@ -143,15 +143,19 @@ async fn process_job(
                 .await
                 .map_err(|_| WorkerError::SemaphoreClosed)?;
             let repository = DocumentRepository::new(pool.clone());
-            repository
+            let document = repository
                 .update_status(&job.document_id, DomainDocumentStatus::Parsing)
-                .await?;
+                .await?
+                .ok_or_else(|| WorkerError::DocumentNotFound(job.document_id.clone()))?;
             if let Some(marker) = marker {
                 retry_process(&job, || {
                     parse_document_with_marker(
                         &files,
                         &marker,
-                        ParseDocumentInput::new(&job.document_id),
+                        ParseDocumentInput::with_file_name(
+                            &job.document_id,
+                            document.file_name.clone(),
+                        ),
                     )
                 })
                 .await?;
@@ -295,6 +299,8 @@ pub enum WorkerError {
     QueueClosed,
     #[error("worker semaphore is closed")]
     SemaphoreClosed,
+    #[error("document not found: {0}")]
+    DocumentNotFound(String),
 }
 
 impl From<mpsc::error::SendError<ProcessingJob>> for WorkerError {

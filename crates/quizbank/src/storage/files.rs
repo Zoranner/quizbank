@@ -53,13 +53,21 @@ impl LocalFileStorage {
 
     pub async fn save_origin_bytes(&self, bytes: &[u8]) -> Result<SavedOrigin, FileStorageError> {
         let document_id = sha256_hex(bytes);
-        self.validate_document_id(&document_id)?;
+        self.save_origin_bytes_with_id(&document_id, bytes).await
+    }
+
+    pub async fn save_origin_bytes_with_id(
+        &self,
+        document_id: &str,
+        bytes: &[u8],
+    ) -> Result<SavedOrigin, FileStorageError> {
+        self.validate_document_id(document_id)?;
 
         let origins_dir = self.data_dir.join("docs").join("origins");
         fs::create_dir_all(&origins_dir).await?;
 
-        let temp_path = origins_dir.join(format!("{document_id}.tmp"));
-        let final_path = self.origin_path(&document_id);
+        let temp_path = origins_dir.join(format!("{document_id}.{}.tmp", uuid::Uuid::new_v4()));
+        let final_path = self.origin_path(document_id);
 
         fs::write(&temp_path, bytes).await?;
         if fs::try_exists(&final_path).await? {
@@ -69,7 +77,7 @@ impl LocalFileStorage {
         }
 
         Ok(SavedOrigin {
-            document_id,
+            document_id: document_id.to_owned(),
             path: final_path,
         })
     }
@@ -192,6 +200,25 @@ mod tests {
             sha256_hex(b"quiz-bank"),
             "0a42b2443ec463791e15c8d16e9af5823d38d1bd2a1018e954b213c48baa41f8"
         );
+    }
+
+    #[tokio::test]
+    async fn save_origin_bytes_with_id_uses_document_id_as_final_path() {
+        let data_dir =
+            std::env::temp_dir().join(format!("quizbank-file-test-{}", uuid::Uuid::new_v4()));
+        let store = LocalFileStorage::new(data_dir.clone());
+        let document_id = sha256_hex(b"same-content");
+
+        let saved = store
+            .save_origin_bytes_with_id(&document_id, b"same-content")
+            .await
+            .expect("origin should be saved");
+
+        assert_eq!(saved.document_id, document_id);
+        assert_eq!(saved.path, store.origin_path(&document_id));
+        assert!(store.origin_path(&document_id).exists());
+
+        std::fs::remove_dir_all(data_dir).expect("temp dir should be removed");
     }
 
     #[test]

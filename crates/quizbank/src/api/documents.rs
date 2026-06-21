@@ -11,7 +11,7 @@ use crate::storage::chunks::{ChunkRepository, ChunkRepositoryError};
 use crate::storage::documents::{
     DocumentListQuery as StorageDocumentListQuery, DocumentRepository, DocumentRepositoryError,
 };
-use crate::storage::files::FileStorageError;
+use crate::storage::files::{sha256_hex, FileStorageError};
 
 use super::dto::{
     ChunkResponse, ChunkSourceResponse, DeleteDocumentResponse, DocumentListQuery,
@@ -78,23 +78,29 @@ async fn upload_document_with_state(
     }
 
     let (file_name, bytes) = upload.ok_or(ApiError::MissingFile)?;
-    let saved = state.files.save_origin_bytes(&bytes).await?;
     let documents = DocumentRepository::new(state.pool.clone());
-    let result = documents
-        .find_or_insert(&NewDocument::uploaded(saved.document_id, file_name))
-        .await?;
-    if result.inserted {
-        state
-            .queue
-            .enqueue(crate::worker::ProcessingJob::new(
-                result.document.id.clone(),
-                crate::worker::ProcessingType::ParseDocument,
-            ))
-            .await
-            .map_err(|_| ApiError::QueueClosed)?;
+    let document_id = sha256_hex(&bytes);
+    if let Some(document) = documents.find_by_id(&document_id).await? {
+        return Ok((StatusCode::OK, Json(document.into())));
     }
 
-    Ok((StatusCode::OK, Json(result.document.into())))
+    state
+        .files
+        .save_origin_bytes_with_id(&document_id, &bytes)
+        .await?;
+    let document = documents
+        .insert(&NewDocument::uploaded(document_id, file_name))
+        .await?;
+    state
+        .queue
+        .enqueue(crate::worker::ProcessingJob::new(
+            document.id.clone(),
+            crate::worker::ProcessingType::ParseDocument,
+        ))
+        .await
+        .map_err(|_| ApiError::QueueClosed)?;
+
+    Ok((StatusCode::OK, Json(document.into())))
 }
 
 async fn list_documents(
