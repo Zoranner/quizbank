@@ -58,10 +58,10 @@ async fn list_questions_with_state(
     State(state): State<AppState>,
     Query(query): Query<QuestionListQuery>,
 ) -> Result<Json<PageResponse<QuestionResponse>>, ApiError> {
-    let page = query.page.unwrap_or(1);
-    let page_size = query.page_size.unwrap_or(20);
+    let page = normalize_page(query.page);
+    let page_size = normalize_page_size(query.page_size);
     let repository = QuestionRepository::new(state.pool);
-    let storage_query = to_storage_query(query);
+    let storage_query = to_storage_query(query, page, page_size);
     let total = repository.count(storage_query.clone()).await?;
     let questions = repository.list(storage_query).await?;
 
@@ -87,13 +87,25 @@ async fn get_question_with_state(
     Ok(Json(question.into()))
 }
 
-fn to_storage_query(query: QuestionListQuery) -> StorageQuestionListQuery {
+fn normalize_page(page: Option<u32>) -> u32 {
+    page.unwrap_or(1).max(1)
+}
+
+fn normalize_page_size(page_size: Option<u32>) -> u32 {
+    page_size.unwrap_or(20).clamp(1, 100)
+}
+
+fn to_storage_query(
+    query: QuestionListQuery,
+    page: u32,
+    page_size: u32,
+) -> StorageQuestionListQuery {
     StorageQuestionListQuery {
         document_id: query.document_id,
         question_type: query.question_type,
         status: query.status.map(Into::into),
-        page: i64::from(query.page.unwrap_or(1)),
-        page_size: i64::from(query.page_size.unwrap_or(20)),
+        page: i64::from(page),
+        page_size: i64::from(page_size),
     }
 }
 
@@ -147,11 +159,14 @@ impl IntoResponse for ApiError {
                 "question_not_found",
                 "question not found".to_owned(),
             ),
-            other => (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "internal_error",
-                other.to_string(),
-            ),
+            other => {
+                tracing::error!(error = %other, "question API internal error");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "internal_error",
+                    "internal server error".to_owned(),
+                )
+            }
         };
 
         (status, Json(ErrorResponse::with_message(code, message))).into_response()
@@ -173,6 +188,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn question_pagination_params_are_normalized_before_storage_query() {
+        assert_eq!(normalize_page(None), 1);
+        assert_eq!(normalize_page(Some(0)), 1);
+        assert_eq!(normalize_page(Some(3)), 3);
+
+        assert_eq!(normalize_page_size(None), 20);
+        assert_eq!(normalize_page_size(Some(0)), 1);
+        assert_eq!(normalize_page_size(Some(1000)), 100);
+    }
+
+    #[test]
     fn api_question_query_maps_to_storage_query() {
         let query = QuestionListQuery {
             document_id: Some("doc-a".to_owned()),
@@ -182,7 +208,7 @@ mod tests {
             page_size: Some(50),
         };
 
-        let storage_query = to_storage_query(query);
+        let storage_query = to_storage_query(query, 2, 50);
 
         assert_eq!(storage_query.document_id, Some("doc-a".to_owned()));
         assert_eq!(

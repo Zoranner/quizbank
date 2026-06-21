@@ -11,6 +11,7 @@ pub enum DocumentStatusDto {
     Chunked,
     Generating,
     Generated,
+    Failed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

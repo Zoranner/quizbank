@@ -12,6 +12,7 @@ pub enum DocumentStatus {
     Chunked,
     Generating,
     Generated,
+    Failed,
 }
 
 impl DocumentStatus {
@@ -24,6 +25,7 @@ impl DocumentStatus {
             Self::Chunked => "chunked",
             Self::Generating => "generating",
             Self::Generated => "generated",
+            Self::Failed => "failed",
         }
     }
 }
@@ -44,6 +46,7 @@ impl FromStr for DocumentStatus {
             "chunked" => Ok(Self::Chunked),
             "generating" => Ok(Self::Generating),
             "generated" => Ok(Self::Generated),
+            "failed" => Ok(Self::Failed),
             other => Err(ParseDocumentStatusError(other.to_owned())),
         }
     }
@@ -89,6 +92,7 @@ mod tests {
             (DocumentStatus::Chunked, "chunked"),
             (DocumentStatus::Generating, "generating"),
             (DocumentStatus::Generated, "generated"),
+            (DocumentStatus::Failed, "failed"),
         ];
 
         for (status, value) in cases {
@@ -99,6 +103,6 @@ mod tests {
 
     #[test]
     fn document_status_rejects_unknown_text() {
-        assert!("failed".parse::<DocumentStatus>().is_err());
+        assert!("unknown".parse::<DocumentStatus>().is_err());
     }
 }

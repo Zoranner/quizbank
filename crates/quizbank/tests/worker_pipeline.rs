@@ -96,6 +96,10 @@ fn recovery_action_matches_document_status_rules() {
         recovery_action_for_status(DocumentStatus::Generated),
         RecoveryAction::DoNotEnqueue
     );
+    assert_eq!(
+        recovery_action_for_status(DocumentStatus::Failed),
+        RecoveryAction::DoNotEnqueue
+    );
 }
 
 #[tokio::test]

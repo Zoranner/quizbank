@@ -114,11 +114,12 @@ async fn list_documents_with_state(
     State(state): State<AppState>,
     Query(query): Query<DocumentListQuery>,
 ) -> Result<Json<PageResponse<DocumentResponse>>, ApiError> {
-    let page = query.page.unwrap_or(1);
-    let page_size = query.page_size.unwrap_or(20);
+    let page = normalize_page(query.page);
+    let page_size = normalize_page_size(query.page_size);
+    let status = query.status;
     let repository = DocumentRepository::new(state.pool);
     let storage_query = StorageDocumentListQuery {
-        status: query.status.map(Into::into),
+        status: status.map(Into::into),
         page: i64::from(page),
         page_size: i64::from(page_size),
     };
@@ -307,6 +308,14 @@ fn document_placeholder(document_id: String, status: DocumentStatusDto) -> Docum
     }
 }
 
+fn normalize_page(page: Option<u32>) -> u32 {
+    page.unwrap_or(1).max(1)
+}
+
+fn normalize_page_size(page_size: Option<u32>) -> u32 {
+    page_size.unwrap_or(20).clamp(1, 100)
+}
+
 impl From<Document> for DocumentResponse {
     fn from(document: Document) -> Self {
         Self {
@@ -329,6 +338,7 @@ impl From<DocumentStatus> for DocumentStatusDto {
             DocumentStatus::Chunked => Self::Chunked,
             DocumentStatus::Generating => Self::Generating,
             DocumentStatus::Generated => Self::Generated,
+            DocumentStatus::Failed => Self::Failed,
         }
     }
 }
@@ -343,6 +353,7 @@ impl From<DocumentStatusDto> for DocumentStatus {
             DocumentStatusDto::Chunked => Self::Chunked,
             DocumentStatusDto::Generating => Self::Generating,
             DocumentStatusDto::Generated => Self::Generated,
+            DocumentStatusDto::Failed => Self::Failed,
         }
     }
 }
@@ -390,13 +401,49 @@ impl axum::response::IntoResponse for ApiError {
                 "queue_closed",
                 "processing queue is closed".to_owned(),
             ),
-            other => (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "internal_error",
-                other.to_string(),
-            ),
+            other => {
+                tracing::error!(error = %other, "document API internal error");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "internal_error",
+                    "internal server error".to_owned(),
+                )
+            }
         };
 
         (status, Json(ErrorResponse::with_message(code, message))).into_response()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn document_pagination_params_are_normalized_before_storage_query() {
+        assert_eq!(normalize_page(None), 1);
+        assert_eq!(normalize_page(Some(0)), 1);
+        assert_eq!(normalize_page(Some(2)), 2);
+
+        assert_eq!(normalize_page_size(None), 20);
+        assert_eq!(normalize_page_size(Some(0)), 1);
+        assert_eq!(normalize_page_size(Some(1000)), 100);
+    }
+
+    #[test]
+    fn document_status_failed_serializes_without_failure_detail() {
+        let response = DocumentResponse {
+            document_id: "doc-a".to_owned(),
+            file_name: "a.pdf".to_owned(),
+            status: DocumentStatusDto::Failed,
+            created_at: None,
+            updated_at: None,
+        };
+
+        let payload = serde_json::to_value(response).expect("document response json");
+
+        assert_eq!(payload["status"], "failed");
+        assert!(payload.get("error").is_none());
+        assert!(payload.get("failure_reason").is_none());
     }
 }

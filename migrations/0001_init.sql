@@ -8,7 +8,7 @@ CREATE TABLE documents (
   updated_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT ck_documents_id_sha256 CHECK (id ~ '^[0-9a-f]{64}$'),
   CONSTRAINT ck_documents_status CHECK (
-    status IN ('uploaded', 'parsing', 'parsed', 'chunking', 'chunked', 'generating', 'generated')
+    status IN ('uploaded', 'parsing', 'parsed', 'chunking', 'chunked', 'generating', 'generated', 'failed')
   )
 );
 
