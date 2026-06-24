@@ -1,11 +1,11 @@
 meta {
-  name: Health Check
+  name: 删除文档
   type: http
-  seq: 1
+  seq: 5
 }
 
-get {
-  url: {{baseUrl}}/health
+delete {
+  url: {{baseUrl}}/api/documents/{{documentId}}
   body: none
   auth: none
 }
@@ -19,7 +19,7 @@ tests {
     expect(res.status).to.equal(200);
   });
 
-  test("returns ok status", function() {
-    expect(res.body.status).to.equal("ok");
+  test("returns deleted flag", function() {
+    expect(res.body.deleted).to.be.a("boolean");
   });
 }

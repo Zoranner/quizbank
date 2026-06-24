@@ -1,19 +1,18 @@
 meta {
-  name: List Documents By Status
+  name: 查询题目列表
   type: http
-  seq: 3
+  seq: 1
 }
 
 get {
-  url: {{baseUrl}}/api/documents
+  url: {{baseUrl}}/api/questions
   body: none
   auth: none
 }
 
 params:query {
-  status: {{documentStatus}}
-  page: {{page}}
-  page_size: {{pageSize}}
+  page: 1
+  page_size: 20
 }
 
 headers {
@@ -25,7 +24,8 @@ tests {
     expect(res.status).to.equal(200);
   });
 
-  test("returns filtered page payload", function() {
+  test("returns page payload", function() {
     expect(res.body.items).to.be.an("array");
+    expect(res.body.total).to.be.a("number");
   });
 }

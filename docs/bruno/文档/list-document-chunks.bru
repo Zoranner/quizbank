@@ -1,18 +1,13 @@
 meta {
-  name: List Documents
+  name: 查询文档切片
   type: http
-  seq: 2
+  seq: 6
 }
 
 get {
-  url: {{baseUrl}}/api/documents
+  url: {{baseUrl}}/api/documents/{{documentId}}/chunks
   body: none
   auth: none
-}
-
-params:query {
-  page: {{page}}
-  page_size: {{pageSize}}
 }
 
 headers {
@@ -24,8 +19,7 @@ tests {
     expect(res.status).to.equal(200);
   });
 
-  test("returns page payload", function() {
+  test("returns chunk page payload", function() {
     expect(res.body.items).to.be.an("array");
-    expect(res.body.total).to.be.a("number");
   });
 }

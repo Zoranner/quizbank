@@ -1,18 +1,18 @@
 meta {
-  name: List Questions
+  name: 查询文档列表
   type: http
-  seq: 1
+  seq: 2
 }
 
 get {
-  url: {{baseUrl}}/api/questions
+  url: {{baseUrl}}/api/documents
   body: none
   auth: none
 }
 
 params:query {
-  page: {{page}}
-  page_size: {{pageSize}}
+  page: 1
+  page_size: 20
 }
 
 headers {

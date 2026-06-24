@@ -1,13 +1,19 @@
 meta {
-  name: List Document Chunks
+  name: 按状态查询文档
   type: http
-  seq: 6
+  seq: 3
 }
 
 get {
-  url: {{baseUrl}}/api/documents/{{documentId}}/chunks
+  url: {{baseUrl}}/api/documents
   body: none
   auth: none
+}
+
+params:query {
+  status: chunked
+  page: 1
+  page_size: 20
 }
 
 headers {
@@ -19,7 +25,7 @@ tests {
     expect(res.status).to.equal(200);
   });
 
-  test("returns chunk page payload", function() {
+  test("returns filtered page payload", function() {
     expect(res.body.items).to.be.an("array");
   });
 }

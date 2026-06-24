@@ -1,5 +1,5 @@
 meta {
-  name: List Questions By Type
+  name: 按题型查询题目
   type: http
   seq: 3
 }
@@ -11,10 +11,10 @@ get {
 }
 
 params:query {
-  question_type: {{questionType}}
-  status: {{questionStatus}}
-  page: {{page}}
-  page_size: {{pageSize}}
+  question_type: single_choice
+  status: ready
+  page: 1
+  page_size: 20
 }
 
 headers {

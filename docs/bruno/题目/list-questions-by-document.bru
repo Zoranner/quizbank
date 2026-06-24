@@ -1,5 +1,5 @@
 meta {
-  name: List Questions By Document
+  name: 按文档查询题目
   type: http
   seq: 2
 }
@@ -12,9 +12,9 @@ get {
 
 params:query {
   document_id: {{documentId}}
-  status: {{questionStatus}}
-  page: {{page}}
-  page_size: {{pageSize}}
+  status: ready
+  page: 1
+  page_size: 20
 }
 
 headers {
