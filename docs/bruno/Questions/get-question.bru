@@ -1,0 +1,27 @@
+meta {
+  name: Get Question
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/api/questions/{{questionId}}
+  body: none
+  auth: none
+}
+
+headers {
+  accept: application/json
+}
+
+tests {
+  test("returns question or not found", function() {
+    expect([200, 404]).to.include(res.status);
+  });
+
+  test("success response has question id", function() {
+    if (res.status === 200) {
+      expect(res.body.id).to.be.a("string");
+    }
+  });
+}

@@ -1,0 +1,27 @@
+meta {
+  name: Reparse Document
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{baseUrl}}/api/documents/{{documentId}}/parse
+  body: none
+  auth: none
+}
+
+headers {
+  accept: application/json
+}
+
+tests {
+  test("returns parsing status or not found", function() {
+    expect([200, 404]).to.include(res.status);
+  });
+
+  test("success response is parsing", function() {
+    if (res.status === 200) {
+      expect(res.body.status).to.equal("parsing");
+    }
+  });
+}

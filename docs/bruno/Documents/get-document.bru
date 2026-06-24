@@ -1,0 +1,28 @@
+meta {
+  name: Get Document
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/api/documents/{{documentId}}
+  body: none
+  auth: none
+}
+
+headers {
+  accept: application/json
+}
+
+tests {
+  test("returns document or not found", function() {
+    expect([200, 404]).to.include(res.status);
+  });
+
+  test("document response has no failure details", function() {
+    if (res.status === 200) {
+      expect(res.body).to.not.have.property("failure_reason");
+      expect(res.body).to.not.have.property("error_message");
+    }
+  });
+}

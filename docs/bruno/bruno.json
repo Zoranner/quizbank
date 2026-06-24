@@ -1,0 +1,9 @@
+{
+  "version": "1",
+  "name": "quiz-bank API",
+  "type": "collection",
+  "ignore": [
+    "node_modules",
+    ".git"
+  ]
+}

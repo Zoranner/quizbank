@@ -1,0 +1,25 @@
+meta {
+  name: List Document Chunks
+  type: http
+  seq: 6
+}
+
+get {
+  url: {{baseUrl}}/api/documents/{{documentId}}/chunks
+  body: none
+  auth: none
+}
+
+headers {
+  accept: application/json
+}
+
+tests {
+  test("returns 200", function() {
+    expect(res.status).to.equal(200);
+  });
+
+  test("returns chunk page payload", function() {
+    expect(res.body.items).to.be.an("array");
+  });
+}

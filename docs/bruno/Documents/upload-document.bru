@@ -1,0 +1,36 @@
+meta {
+  name: Upload Document
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/api/documents
+  body: multipartForm
+  auth: none
+}
+
+body:multipart-form {
+  file: @file(files/sample.md)
+}
+
+script:post-response {
+  if (res.status === 200 && res.body && res.body.document_id) {
+    bru.setVar("documentId", res.body.document_id);
+  }
+}
+
+tests {
+  test("returns 200", function() {
+    expect(res.status).to.equal(200);
+  });
+
+  test("returns document id", function() {
+    expect(res.body.document_id).to.be.a("string");
+  });
+
+  test("does not expose failure details", function() {
+    expect(res.body).to.not.have.property("failure_reason");
+    expect(res.body).to.not.have.property("error_message");
+  });
+}

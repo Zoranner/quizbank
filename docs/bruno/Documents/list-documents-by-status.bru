@@ -1,0 +1,31 @@
+meta {
+  name: List Documents By Status
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/api/documents
+  body: none
+  auth: none
+}
+
+params:query {
+  status: {{documentStatus}}
+  page: {{page}}
+  page_size: {{pageSize}}
+}
+
+headers {
+  accept: application/json
+}
+
+tests {
+  test("returns 200", function() {
+    expect(res.status).to.equal(200);
+  });
+
+  test("returns filtered page payload", function() {
+    expect(res.body.items).to.be.an("array");
+  });
+}
