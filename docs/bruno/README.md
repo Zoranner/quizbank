@@ -6,7 +6,7 @@
 
 1. 启动服务，默认地址为 `http://localhost:8080`。
 2. 在 Bruno 中打开 `docs/bruno`。
-3. 选择 `Local` 环境。
+3. 选择 `Development` 环境。
 4. 先执行 `Health / Health Check`。
 5. 执行 `Documents / Upload Document`，成功后会把响应中的 `document_id` 写入运行时变量 `documentId`。
 6. 使用 `Documents / Get Document`、`Documents / List Document Chunks`、`Documents / Generate Questions` 和 `Questions` 分组继续调试。
@@ -14,7 +14,7 @@
 ## 变量
 
 - `baseUrl`：服务地址，默认 `http://localhost:8080`。
-- `documentId`：文档 ID。上传请求成功后会写入运行时变量；也可以在 `Local` 环境中手动填写。
+- `documentId`：文档 ID。上传请求成功后会写入运行时变量；也可以在 `Development` 环境中手动填写。
 - `questionId`：题目 ID，需要查询题目列表后手动填写。
 - `documentStatus`：文档状态过滤值，默认 `chunked`。
 - `questionStatus`：题目状态过滤值，默认 `ready`。
