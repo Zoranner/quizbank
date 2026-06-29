@@ -201,6 +201,7 @@ docker compose config
 ## 相关文档
 
 - [设计文档](docs/design.md)
+- [技术方案](docs/technical-solution.md)
 - [开发说明](docs/development.md)
 - [端到端手动验收](docs/acceptance.md)
 - [Bruno 接口文档](docs/bruno/README.md)
