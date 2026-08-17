@@ -1,0 +1,8 @@
+.env
+deploy/.env
+.git/
+target/
+data/
+app/
+deploy/data/
+deploy/app/

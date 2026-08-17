@@ -1,0 +1,65 @@
+services:
+  quizbank:
+    image: ghcr.io/zoranner/quizbank:0.1.0
+    container_name: quizbank
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      marker:
+        condition: service_healthy
+    env_file:
+      - .env
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./app/quizbank:/app/data
+
+  postgres:
+    image: postgres:16
+    container_name: quizbank-postgres
+    restart: always
+    stop_signal: SIGINT
+    environment:
+      - POSTGRES_DB=quizbank
+      - POSTGRES_USER=quizbank
+      - POSTGRES_PASSWORD=quizbank
+    healthcheck:
+      test: ["CMD-SHELL", "sh -c 'pg_isready -U quizbank -d quizbank'"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 3s
+    volumes:
+      - ./data:/var/lib/postgresql/data
+
+  marker:
+    image: ghcr.io/zoranner/marker-api:2.0.0-r1
+    container_name: quizbank-marker
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5).read()",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    volumes:
+      - ./app/marker:/root/.cache
+
+  ollama:
+    image: ollama/ollama
+    container_name: quizbank-ollama
+    restart: unless-stopped
+    profiles: ["full"]
+    volumes:
+      - ./app/ollama:/root/.ollama
+
+networks:
+  default:
+    external: true
+    name: quizbank

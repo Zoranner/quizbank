@@ -1,6 +1,8 @@
 /target/
 /.env
-/data/
+/deploy/.env
+/deploy/data/
+/deploy/app/
 __pycache__/
 .pytest_cache/
 .ruff_cache/

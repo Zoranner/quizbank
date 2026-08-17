@@ -37,23 +37,40 @@ pub enum DocumentStatus {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WorkerLimits {
-    pub parse_concurrency: usize,
-    pub llm_concurrency: usize,
+    pub document_concurrency: usize,
+    pub preprocessing_concurrency: usize,
+    pub generation_concurrency: usize,
 }
 
 impl WorkerLimits {
-    pub fn new(parse_concurrency: usize, llm_concurrency: usize) -> Self {
+    pub fn new(
+        document_concurrency: usize,
+        preprocessing_concurrency: usize,
+        generation_concurrency: usize,
+    ) -> Self {
         Self {
-            parse_concurrency: parse_concurrency.max(1),
-            llm_concurrency: llm_concurrency.max(1),
+            document_concurrency,
+            preprocessing_concurrency,
+            generation_concurrency,
         }
     }
 }
 
 #[derive(Clone)]
 struct WorkerSemaphores {
-    parse: Arc<Semaphore>,
-    llm: Arc<Semaphore>,
+    document: Arc<Semaphore>,
+    preprocessing: Arc<Semaphore>,
+    generation: Arc<Semaphore>,
+}
+
+impl WorkerSemaphores {
+    fn new(limits: WorkerLimits) -> Self {
+        Self {
+            document: Arc::new(Semaphore::new(limits.document_concurrency)),
+            preprocessing: Arc::new(Semaphore::new(limits.preprocessing_concurrency)),
+            generation: Arc::new(Semaphore::new(limits.generation_concurrency)),
+        }
+    }
 }
 
 #[derive(Clone, Default)]
@@ -103,10 +120,7 @@ pub fn spawn_worker(
     limits: WorkerLimits,
     receiver: mpsc::Receiver<ProcessingJob>,
 ) {
-    let semaphores = WorkerSemaphores {
-        parse: Arc::new(Semaphore::new(limits.parse_concurrency)),
-        llm: Arc::new(Semaphore::new(limits.llm_concurrency)),
-    };
+    let semaphores = WorkerSemaphores::new(limits);
 
     spawn_job_dispatcher_with_failure_status(pool.clone(), receiver, move |job| {
         process_job(
@@ -265,10 +279,16 @@ async fn process_job(
     semaphores: WorkerSemaphores,
     job: ProcessingJob,
 ) -> Result<(), WorkerError> {
+    let _document_permit = semaphores
+        .document
+        .acquire()
+        .await
+        .map_err(|_| WorkerError::SemaphoreClosed)?;
+
     match job.process_type {
         ProcessingType::ParseDocument => {
             let _permit = semaphores
-                .parse
+                .preprocessing
                 .acquire()
                 .await
                 .map_err(|_| WorkerError::SemaphoreClosed)?;
@@ -308,7 +328,7 @@ async fn process_job(
         }
         ProcessingType::BuildChunks => {
             let _permit = semaphores
-                .parse
+                .preprocessing
                 .acquire()
                 .await
                 .map_err(|_| WorkerError::SemaphoreClosed)?;
@@ -316,7 +336,7 @@ async fn process_job(
         }
         ProcessingType::GenerateQuestions => {
             let _permit = semaphores
-                .llm
+                .generation
                 .acquire()
                 .await
                 .map_err(|_| WorkerError::SemaphoreClosed)?;
@@ -692,6 +712,56 @@ mod tests {
             .expect("second job should start before first job finishes");
 
         first_job_can_finish.notify_one();
+    }
+
+    #[tokio::test]
+    async fn document_concurrency_blocks_the_second_processing_job() {
+        let limits = WorkerLimits::new(1, 2, 1);
+        let semaphores = WorkerSemaphores::new(limits);
+        let first_started = Arc::new(Notify::new());
+        let first_can_finish = Arc::new(Notify::new());
+        let second_started = Arc::new(Notify::new());
+
+        let first = tokio::spawn({
+            let semaphores = semaphores.clone();
+            let first_started = Arc::clone(&first_started);
+            let first_can_finish = Arc::clone(&first_can_finish);
+            async move {
+                let _permit = semaphores
+                    .document
+                    .acquire()
+                    .await
+                    .expect("document semaphore should remain open");
+                first_started.notify_one();
+                first_can_finish.notified().await;
+            }
+        });
+        timeout(Duration::from_millis(250), first_started.notified())
+            .await
+            .expect("first job should start");
+
+        let second = tokio::spawn({
+            let semaphores = semaphores.clone();
+            let second_started = Arc::clone(&second_started);
+            async move {
+                let _permit = semaphores
+                    .document
+                    .acquire()
+                    .await
+                    .expect("document semaphore should remain open");
+                second_started.notify_one();
+            }
+        });
+        timeout(Duration::from_millis(50), second_started.notified())
+            .await
+            .expect_err("second job must wait for the document concurrency permit");
+
+        first_can_finish.notify_one();
+        first.await.expect("first job should finish");
+        timeout(Duration::from_millis(250), second_started.notified())
+            .await
+            .expect("second job should start after permit release");
+        second.await.expect("second job should finish");
     }
 
     #[test]

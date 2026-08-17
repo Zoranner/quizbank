@@ -15,12 +15,10 @@ async fn main() -> Result<(), error::AppError> {
     let _log_guard = init_tracing(&config)?;
     config.log_startup_summary();
 
-    let pool = quizbank::storage::db::connect(
-        &config.database.url,
-        config.worker.max_concurrent_documents as u32,
-    )
-    .await?;
-    sqlx::migrate!("../../migrations").run(&pool).await?;
+    let pool =
+        quizbank::storage::db::connect(&config.database.url, config.database.max_connections)
+            .await?;
+    sqlx::migrate!("./migrations").run(&pool).await?;
     let (queue, receiver) = quizbank::worker::ProcessingQueue::new(PROCESSING_QUEUE_CAPACITY);
     let files = quizbank::storage::files::LocalFileStorage::new(config.storage.data_dir.clone());
     let marker = quizbank::parser::MarkerClient::new(quizbank::parser::MarkerConfig {
@@ -34,8 +32,9 @@ async fn main() -> Result<(), error::AppError> {
         timeout_seconds: config.llm.timeout_seconds,
     })?;
     let limits = quizbank::worker::WorkerLimits::new(
-        config.limits.parse_concurrency,
-        config.limits.llm_concurrency,
+        config.processing.document_concurrency,
+        config.processing.preprocessing_concurrency,
+        config.processing.generation_concurrency,
     );
     quizbank::worker::spawn_worker(
         pool.clone(),
@@ -62,8 +61,7 @@ fn init_tracing(
     config: &config::AppConfig,
 ) -> Result<tracing_appender::non_blocking::WorkerGuard, error::AppError> {
     std::fs::create_dir_all(config.storage.data_dir.join("logs"))?;
-    let env_filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(&config.log_filter));
+    let env_filter = tracing_subscriber::EnvFilter::new(&config.log_filter);
     let file_appender = build_daily_log_appender(config.storage.data_dir.join("logs"))?;
     let (file_writer, guard) = tracing_appender::non_blocking(file_appender);
     let writer = file_writer.and(std::io::stdout);
@@ -117,7 +115,6 @@ mod tests {
         assert_eq!(&file_name[7..8], "-");
         assert!(file_name.ends_with(".log"));
         assert!(!file_name.contains("quizbank"));
-        assert!(!file_name.contains("quiz-bank"));
 
         std::fs::remove_dir_all(log_dir).expect("log dir should be removed");
     }

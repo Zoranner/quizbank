@@ -11,8 +11,7 @@ pub struct AppConfig {
     pub storage: StorageConfig,
     pub parser: ServiceConfig,
     pub llm: LlmConfig,
-    pub worker: WorkerConfig,
-    pub limits: LimitsConfig,
+    pub processing: ProcessingConfig,
     pub log_filter: String,
 }
 
@@ -24,6 +23,7 @@ pub struct ServerConfig {
 #[derive(Debug, Clone)]
 pub struct DatabaseConfig {
     pub url: String,
+    pub max_connections: u32,
 }
 
 #[derive(Debug, Clone)]
@@ -46,14 +46,10 @@ pub struct LlmConfig {
 }
 
 #[derive(Debug, Clone)]
-pub struct WorkerConfig {
-    pub max_concurrent_documents: usize,
-}
-
-#[derive(Debug, Clone)]
-pub struct LimitsConfig {
-    pub parse_concurrency: usize,
-    pub llm_concurrency: usize,
+pub struct ProcessingConfig {
+    pub document_concurrency: usize,
+    pub preprocessing_concurrency: usize,
+    pub generation_concurrency: usize,
 }
 
 impl AppConfig {
@@ -75,15 +71,20 @@ impl AppConfig {
 
         Ok(Self {
             server: ServerConfig {
-                bind: parse_env(&vars, "QUIZBANK_BIND", defaults.server.bind)?,
+                bind: parse_env(&vars, "SERVER_BIND_ADDRESS", defaults.server.bind)?,
             },
             database: DatabaseConfig {
                 url: string_env(&vars, "DATABASE_URL", defaults.database.url),
+                max_connections: positive_env(
+                    &vars,
+                    "DATABASE_MAX_CONNECTIONS",
+                    defaults.database.max_connections,
+                )?,
             },
             storage: StorageConfig {
                 data_dir: PathBuf::from(string_env(
                     &vars,
-                    "QUIZBANK_DATA_DIR",
+                    "STORAGE_DATA_DIR",
                     defaults.storage.data_dir.to_string_lossy().into_owned(),
                 )),
             },
@@ -91,7 +92,7 @@ impl AppConfig {
                 base_url: string_env(&vars, "MARKER_BASE_URL", defaults.parser.base_url),
                 timeout_seconds: parse_env(
                     &vars,
-                    "MARKER_TIMEOUT_SECONDS",
+                    "MARKER_REQUEST_TIMEOUT_SECONDS",
                     defaults.parser.timeout_seconds,
                 )?,
             },
@@ -101,36 +102,34 @@ impl AppConfig {
                 model: string_env(&vars, "OLLAMA_MODEL", defaults.llm.model),
                 timeout_seconds: parse_env(
                     &vars,
-                    "OLLAMA_TIMEOUT_SECONDS",
+                    "OLLAMA_REQUEST_TIMEOUT_SECONDS",
                     defaults.llm.timeout_seconds,
                 )?,
             },
-            worker: WorkerConfig {
-                max_concurrent_documents: parse_env(
+            processing: ProcessingConfig {
+                document_concurrency: positive_env(
                     &vars,
-                    "QUIZBANK_MAX_CONCURRENT_DOCUMENTS",
-                    defaults.worker.max_concurrent_documents,
+                    "PROCESSING_DOCUMENT_CONCURRENCY",
+                    defaults.processing.document_concurrency,
+                )?,
+                preprocessing_concurrency: positive_env(
+                    &vars,
+                    "PROCESSING_PREPROCESS_CONCURRENCY",
+                    defaults.processing.preprocessing_concurrency,
+                )?,
+                generation_concurrency: positive_env(
+                    &vars,
+                    "PROCESSING_GENERATION_CONCURRENCY",
+                    defaults.processing.generation_concurrency,
                 )?,
             },
-            limits: LimitsConfig {
-                parse_concurrency: parse_env(
-                    &vars,
-                    "QUIZBANK_PARSE_CONCURRENCY",
-                    defaults.limits.parse_concurrency,
-                )?,
-                llm_concurrency: parse_env(
-                    &vars,
-                    "QUIZBANK_LLM_CONCURRENCY",
-                    defaults.limits.llm_concurrency,
-                )?,
-            },
-            log_filter: string_env(&vars, "RUST_LOG", defaults.log_filter),
+            log_filter: string_env(&vars, "LOGGING_FILTER", defaults.log_filter),
         })
     }
 
     pub fn log_startup_summary(&self) {
         tracing::info!(
-            database_url = %self.database.url,
+            database_max_connections = self.database.max_connections,
             data_dir = %self.storage.data_dir.display(),
             parser_base_url = %self.parser.base_url,
             parser_timeout_seconds = self.parser.timeout_seconds,
@@ -138,9 +137,9 @@ impl AppConfig {
             llm_model = %self.llm.model,
             llm_api_key_configured = self.llm.has_api_key(),
             llm_timeout_seconds = self.llm.timeout_seconds,
-            worker_max_concurrent_documents = self.worker.max_concurrent_documents,
-            parse_concurrency = self.limits.parse_concurrency,
-            llm_concurrency = self.limits.llm_concurrency,
+            processing_document_concurrency = self.processing.document_concurrency,
+            processing_preprocessing_concurrency = self.processing.preprocessing_concurrency,
+            processing_generation_concurrency = self.processing.generation_concurrency,
             "loaded quizbank configuration"
         );
     }
@@ -174,6 +173,25 @@ where
         .unwrap_or(Ok(default))
 }
 
+fn positive_env<T>(
+    vars: &HashMap<String, String>,
+    key: &'static str,
+    default: T,
+) -> Result<T, ConfigError>
+where
+    T: FromStr + From<u8> + PartialEq,
+{
+    let value = parse_env(vars, key, default)?;
+    if value == T::from(0) {
+        return Err(ConfigError::InvalidEnvValue {
+            key,
+            value: "0".to_owned(),
+        });
+    }
+
+    Ok(value)
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     #[error("invalid environment value for {key}: {value}")]
@@ -194,6 +212,7 @@ impl Default for AppConfig {
             },
             database: DatabaseConfig {
                 url: "postgres://quizbank:quizbank@postgres:5432/quizbank".to_owned(),
+                max_connections: 10,
             },
             storage: StorageConfig {
                 data_dir: PathBuf::from("/app/data"),
@@ -208,12 +227,10 @@ impl Default for AppConfig {
                 model: "qwen3:8b".to_owned(),
                 timeout_seconds: 300,
             },
-            worker: WorkerConfig {
-                max_concurrent_documents: 10,
-            },
-            limits: LimitsConfig {
-                parse_concurrency: 2,
-                llm_concurrency: 1,
+            processing: ProcessingConfig {
+                document_concurrency: 10,
+                preprocessing_concurrency: 2,
+                generation_concurrency: 1,
             },
             log_filter: "quizbank=info,tower_http=info".to_owned(),
         }
@@ -229,29 +246,31 @@ mod tests {
         let config = AppConfig::default();
 
         assert_eq!(config.server.bind.port(), 8080);
+        assert_eq!(config.database.max_connections, 10);
         assert_eq!(config.parser.base_url, "http://marker:8000");
-        assert_eq!(config.worker.max_concurrent_documents, 10);
-        assert_eq!(config.limits.parse_concurrency, 2);
-        assert_eq!(config.limits.llm_concurrency, 1);
+        assert_eq!(config.processing.document_concurrency, 10);
+        assert_eq!(config.processing.preprocessing_concurrency, 2);
+        assert_eq!(config.processing.generation_concurrency, 1);
         assert_eq!(config.llm.model, "qwen3:8b");
     }
 
     #[test]
     fn env_vars_override_defaults() {
         let config = AppConfig::from_env_vars([
-            ("QUIZBANK_BIND", "127.0.0.1:18080"),
+            ("SERVER_BIND_ADDRESS", "127.0.0.1:18080"),
             ("DATABASE_URL", "postgres://local/test"),
-            ("QUIZBANK_DATA_DIR", "C:/quizbank-data"),
+            ("STORAGE_DATA_DIR", "C:/quizbank-data"),
             ("MARKER_BASE_URL", "http://localhost:18000"),
-            ("MARKER_TIMEOUT_SECONDS", "42"),
+            ("MARKER_REQUEST_TIMEOUT_SECONDS", "42"),
             ("OLLAMA_BASE_URL", "http://localhost:11434/v1"),
             ("OLLAMA_API_KEY", "local-key"),
             ("OLLAMA_MODEL", "qwen3:4b"),
-            ("OLLAMA_TIMEOUT_SECONDS", "43"),
-            ("QUIZBANK_MAX_CONCURRENT_DOCUMENTS", "7"),
-            ("QUIZBANK_PARSE_CONCURRENCY", "3"),
-            ("QUIZBANK_LLM_CONCURRENCY", "2"),
-            ("RUST_LOG", "quizbank=debug"),
+            ("OLLAMA_REQUEST_TIMEOUT_SECONDS", "43"),
+            ("DATABASE_MAX_CONNECTIONS", "7"),
+            ("PROCESSING_DOCUMENT_CONCURRENCY", "3"),
+            ("PROCESSING_PREPROCESS_CONCURRENCY", "2"),
+            ("PROCESSING_GENERATION_CONCURRENCY", "1"),
+            ("LOGGING_FILTER", "quizbank=debug"),
         ])
         .expect("env config should parse");
 
@@ -264,21 +283,54 @@ mod tests {
         assert_eq!(config.llm.api_key, "local-key");
         assert_eq!(config.llm.model, "qwen3:4b");
         assert_eq!(config.llm.timeout_seconds, 43);
-        assert_eq!(config.worker.max_concurrent_documents, 7);
-        assert_eq!(config.limits.parse_concurrency, 3);
-        assert_eq!(config.limits.llm_concurrency, 2);
+        assert_eq!(config.database.max_connections, 7);
+        assert_eq!(config.processing.document_concurrency, 3);
+        assert_eq!(config.processing.preprocessing_concurrency, 2);
+        assert_eq!(config.processing.generation_concurrency, 1);
         assert_eq!(config.log_filter, "quizbank=debug");
     }
 
     #[test]
+    fn zero_concurrency_values_are_rejected() {
+        for key in [
+            "DATABASE_MAX_CONNECTIONS",
+            "PROCESSING_DOCUMENT_CONCURRENCY",
+            "PROCESSING_PREPROCESS_CONCURRENCY",
+            "PROCESSING_GENERATION_CONCURRENCY",
+        ] {
+            let error = AppConfig::from_env_vars([(key, "0")])
+                .expect_err("zero concurrency must be rejected");
+
+            assert!(matches!(
+                error,
+                ConfigError::InvalidEnvValue { key: error_key, .. } if error_key == key
+            ));
+        }
+    }
+
+    #[test]
+    fn database_connection_count_above_u32_range_is_rejected() {
+        let error = AppConfig::from_env_vars([("DATABASE_MAX_CONNECTIONS", "4294967296")])
+            .expect_err("connection count above u32 range must be rejected");
+
+        assert!(matches!(
+            error,
+            ConfigError::InvalidEnvValue {
+                key: "DATABASE_MAX_CONNECTIONS",
+                ..
+            }
+        ));
+    }
+
+    #[test]
     fn invalid_env_vars_return_error() {
-        let error = AppConfig::from_env_vars([("QUIZBANK_BIND", "not-a-socket")])
+        let error = AppConfig::from_env_vars([("SERVER_BIND_ADDRESS", "not-a-socket")])
             .expect_err("invalid bind should fail");
 
         assert!(matches!(
             error,
             ConfigError::InvalidEnvValue {
-                key: "QUIZBANK_BIND",
+                key: "SERVER_BIND_ADDRESS",
                 ..
             }
         ));

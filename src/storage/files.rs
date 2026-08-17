@@ -197,8 +197,8 @@ mod tests {
     #[test]
     fn sha256_hex_matches_document_id_rule() {
         assert_eq!(
-            sha256_hex(b"quiz-bank"),
-            "0a42b2443ec463791e15c8d16e9af5823d38d1bd2a1018e954b213c48baa41f8"
+            sha256_hex(b"quizbank"),
+            "e31febc9d35f49d075bf5c55e2d086bcc511191c0c365dfb767a75d87bfff0cd"
         );
     }
 

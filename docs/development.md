@@ -1,48 +1,39 @@
 # 题库生成服务开发说明
 
-## 本地运行
+## 镜像部署
 
-启动 PostgreSQL 和 Marker：
+部署只使用 `deploy/docker-compose.yaml` 中声明的固定镜像，不从本仓库构建任何服务。Marker 使用已发布的 `ghcr.io/zoranner/marker-api:2.0.0-r1`；题库镜像由本仓库 `v*` tag 发布工作流构建，`v0.1.0` 对应 `ghcr.io/zoranner/quizbank:0.1.0`。首次版本 tag 发布前，Compose 配置不能作为可启动部署包。
 
-```powershell
-docker compose up -d postgres marker
-```
+Marker 镜像必须保持 `GET /health` 和 `POST /marker` 契约。本仓库不提供 Marker sidecar 源码，也不支持通过 Compose 现场构建。
 
-设置本地环境变量：
+## 配置与启动
 
-```powershell
-$env:DATABASE_URL="postgres://quizbank:quizbank@localhost:5432/quizbank"
-$env:QUIZBANK_DATA_DIR="./data"
-```
+`.env` 只为 `quizbank` 服务提供运行配置。首次部署时在 `deploy/` 中从 `.env.example` 创建 `.env`；示例中的服务地址使用 Docker 网络名称，适用于容器内连接。PostgreSQL 数据持久化到 `./data/`；Marker 缓存、题库文件和 Ollama 模型分别持久化到 `./app/marker`、`./app/quizbank`、`./app/ollama`。这些都是相对路径 bind mount，不创建 Docker 命名卷。
 
-启动服务：
+首次部署时创建外部网络：
 
 ```powershell
-cargo run -p quizbank
+docker network create quizbank
 ```
-
-默认读取 `.env.example` 中列出的环境变量。Marker 是文档解析主链路组件，
-由本仓库 `services/marker-api` sidecar 提供。若本地直接运行 Rust 服务，
-需要确认 Marker 已在 `localhost:8000` 启动：
 
 ```powershell
-$env:MARKER_BASE_URL="http://localhost:8000"
+Set-Location deploy
+docker compose up -d
 ```
 
-启用 Ollama 时再补充：
+检查服务：
 
 ```powershell
-$env:OLLAMA_BASE_URL="http://localhost:11434/v1"
-$env:OLLAMA_MODEL="qwen3:8b"
+curl.exe http://localhost:8080/health
 ```
 
-服务日志写入：
+服务日志写入应用数据卷：
 
 ```text
 data/logs/YYYY-MM-DD.log
 ```
 
-服务日志也会输出到控制台，便于 `cargo run` 和容器日志直接查看启动、请求和后台处理信息。
+服务日志也会输出到容器标准输出，可通过 `docker compose logs quizbank` 查看启动、请求和后台处理信息。
 
 完整手动验收步骤见 `docs/acceptance.md`。
 
@@ -78,8 +69,7 @@ curl.exe "http://localhost:8080/api/questions?document_id={document_id}&status=r
 
 ### Marker
 
-Marker 已纳入本仓库 Compose 部署。仓库提供 `services/marker-api` 包装层，
-固定对 quizbank 暴露：
+Marker 以预构建镜像部署，固定对 quizbank 暴露：
 
 ```text
 POST {MARKER_BASE_URL}/marker
@@ -97,17 +87,13 @@ PPT、扫描件等文档统一走 Marker 解析，不再通过环境变量让用
 
 ### Ollama
 
-Ollama 可使用本机服务，也可使用 compose 的 `full` profile：
+默认 `docker compose up -d` 不会启动 Ollama。题目生成依赖 Ollama 或其他兼容服务；使用 Compose 内的 Ollama 时，通过 `full` profile 启动：
 
 ```powershell
 docker compose --profile full up -d ollama
 ```
 
-模型需要提前准备，例如：
-
-```powershell
-ollama pull qwen3:8b
-```
+`.env` 中的 `OLLAMA_MODEL` 必须与 Ollama 数据卷内已准备的模型一致。
 
 Ollama 生成默认调用：
 
@@ -127,4 +113,4 @@ cargo clippy --all-targets --all-features -- -D warnings
 cargo test --all-targets --all-features
 ```
 
-真实 PDF、PPT、扫描件解析和真实模型生成依赖 Marker/Ollama 服务、模型和镜像可用性，需要在完整本地环境中手动验收。
+真实 PDF、PPT、扫描件解析和真实模型生成依赖 Marker/Ollama 服务、模型和镜像可用性，需要在完整镜像部署环境中手动验收。

@@ -1,6 +1,6 @@
 # Bruno 接口文档
 
-本目录是 quiz-bank 的 Bruno collection。Bruno 可以直接打开 `docs/bruno` 作为集合目录。
+本目录是 quizbank 的 Bruno collection。Bruno 可以直接打开 `docs/bruno` 作为集合目录。
 
 ## 使用方式
 

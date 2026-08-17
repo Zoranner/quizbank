@@ -4,54 +4,38 @@
 
 ## 准备环境
 
-启动 PostgreSQL 和 Marker：
+`deploy/docker-compose.yaml` 只消费固定镜像，不从源码构建服务。Marker 使用已发布的 `ghcr.io/zoranner/marker-api:2.0.0-r1`；题库镜像由本仓库 `v*` tag 发布工作流构建，`v0.1.0` 对应 `ghcr.io/zoranner/quizbank:0.1.0`。首次版本 tag 发布前，不能执行部署验收。`.env` 只为 `quizbank` 服务提供运行参数，首次部署时在 `deploy/` 中从 `.env.example` 创建并按实际环境调整。PostgreSQL 数据位于 `./data/`；Marker 缓存、题库文件和 Ollama 模型分别位于 `./app/marker`、`./app/quizbank`、`./app/ollama`。这些都是相对路径 bind mount，不创建 Docker 命名卷。
+
+首次部署时创建外部网络：
 
 ```powershell
-docker compose up -d postgres marker
+docker network create quizbank
 ```
 
-设置服务环境变量：
+启动基础解析栈：
 
 ```powershell
-$env:DATABASE_URL="postgres://quizbank:quizbank@localhost:5432/quizbank"
-$env:QUIZBANK_DATA_DIR="./data"
-$env:RUST_LOG="quizbank=info,tower_http=info"
+Set-Location deploy
+docker compose up -d
 ```
 
-Marker 由本仓库 `services/marker-api` sidecar 提供，并固定暴露：
+Marker 由预构建的 `ghcr.io/zoranner/marker-api:2.0.0-r1` 镜像提供，并固定暴露：
 
 ```text
 POST {MARKER_BASE_URL}/marker
 ```
 
-本地直接运行 Rust 服务时设置：
-
-```powershell
-$env:MARKER_BASE_URL="http://localhost:8000"
-```
-
-可选启用 Ollama：
-
-```powershell
-ollama pull qwen3:8b
-$env:OLLAMA_BASE_URL="http://localhost:11434/v1"
-$env:OLLAMA_API_KEY="ollama"
-$env:OLLAMA_MODEL="qwen3:8b"
-```
-
-如果使用 compose 管理 Ollama：
+默认 `docker compose up -d` 不会启动 Ollama。需要执行题目生成时，使用 Compose 的 `full` profile 启动：
 
 ```powershell
 docker compose --profile full up -d ollama
 ```
 
-## 启动服务
+`.env` 中的 `OLLAMA_MODEL` 必须与 Ollama 数据卷内已准备的模型一致。
 
-```powershell
-cargo run -p quizbank
-```
+## 检查服务
 
-另开一个 PowerShell 窗口检查健康状态：
+检查健康状态：
 
 ```powershell
 curl.exe http://localhost:8080/health
@@ -137,8 +121,8 @@ curl.exe "http://localhost:8080/api/questions?document_id=$doc&status=ready"
 一次完整验收至少记录：
 
 - PostgreSQL 启动方式。
-- 服务启动命令和环境变量差异。
-- Marker sidecar 启动方式、`MARKER_BASE_URL`、真实文档类型。
+- 题库应用镜像来源或加载方式。
+- Marker 镜像版本、`MARKER_BASE_URL`、真实文档类型。
 - 是否启用 Ollama、`OLLAMA_MODEL`。
 - 上传响应中的 `document_id`。
 - 最终文档状态。

@@ -4,7 +4,7 @@
 
 本服务用于个人离线生成题库：导入文档，解析内容，切分片段，调用本地大模型生成试题。
 
-项目周期按一周控制，设计优先简洁、可实现、少表、少部署组件。Rust 服务负责 API、进程内处理队列、后台执行和数据管理；文档解析由本仓库 Compose 中的 Marker sidecar 提供；大模型由本地 Ollama 或兼容服务提供。
+项目周期按一周控制，设计优先简洁、可实现、少表、少部署组件。Rust 服务负责 API、进程内处理队列、后台执行和数据管理；文档解析由预构建的 Marker sidecar 镜像提供；大模型由本地 Ollama 或兼容服务提供。
 
 ## 目标
 
@@ -42,7 +42,7 @@ Client
 运行组件：
 
 - `quizbank`：Rust 服务，包含 API 和后台处理 worker。
-- `marker`：本仓库提供的 Marker HTTP sidecar，包装本地 Marker 能力并固定 `/marker` 契约。
+- `marker`：预构建的 Marker HTTP sidecar 镜像，固定 `/marker` 契约。
 - `ollama`：本地大模型服务。
 - `postgres`：业务数据库。
 - `data/`：本地文件存储目录。
@@ -341,6 +341,7 @@ bind = "0.0.0.0:8080"
 
 [database]
 url = "postgres://quizbank:quizbank@postgres:5432/quizbank"
+max_connections = 10
 
 [storage]
 data_dir = "/app/data"
@@ -355,12 +356,10 @@ api_key = "ollama"
 model = "qwen3:8b"
 timeout_seconds = 300
 
-[worker]
-max_concurrent_documents = 10
-
-[limits]
-parse_concurrency = 2
-llm_concurrency = 1
+[processing]
+document_concurrency = 10
+preprocess_concurrency = 2
+generation_concurrency = 1
 ```
 
 ## 部署草案
@@ -374,13 +373,13 @@ services:
     image: postgres
 
   marker:
-    build: ./services/marker-api
+    image: ghcr.io/zoranner/marker-api:2.0.0-r1
 
   ollama:
     image: ollama/ollama
 ```
 
-`data/`、PostgreSQL 数据目录、Marker 模型缓存和 Ollama 模型目录挂载为本地 volume。
+该 Compose 只引用镜像，不承担构建职责。Marker 使用已发布的 `ghcr.io/zoranner/marker-api:2.0.0-r1`；题库镜像由本仓库的 `v*` tag 发布工作流构建，`v0.1.0` 对应 `ghcr.io/zoranner/quizbank:0.1.0`。首次版本 tag 发布前，题库镜像尚不存在。PostgreSQL 数据目录映射到 `./data/`；Marker 缓存、题库文件和 Ollama 模型目录分别映射到 `./app/marker`、`./app/quizbank`、`./app/ollama`。这些均为相对路径 bind mount，不使用 Docker 命名卷。默认 Compose 不启动 `full` profile 中的 Ollama；执行题目生成前需显式启动该 profile 或配置其他兼容模型服务。
 
 ## 验收清单
 

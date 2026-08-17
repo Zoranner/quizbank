@@ -1,13 +1,13 @@
-# quiz-bank
+# quizbank
 
-`quiz-bank` 是一个本地题库生成后端服务。它接收文档上传，使用 Marker 解析文档内容，切分知识片段，再通过本地 Ollama 或兼容 OpenAI Chat Completions 的模型服务生成题目。
+`quizbank` 是一个本地题库生成后端服务。它接收文档上传，使用 Marker 解析文档内容，切分知识片段，再通过本地 Ollama 或兼容 OpenAI Chat Completions 的模型服务生成题目。
 
 项目当前保持收缩设计：一个 Rust 服务同时提供 API 和后台 worker，业务数据只保留 `documents`、`chunks`、`questions` 三张表，后台队列保存在进程内，不对外暴露任务资源。
 
 ## 功能范围
 
 - 文档上传、去重、删除和状态查询。
-- Marker sidecar 解析文档，保存 `parsed.json` 和 `content.md`。
+- 预构建的 Marker sidecar 镜像解析文档，保存 `parsed.json` 和 `content.md`。
 - 文档内容切片入库，并保留章节、页码、block 等来源信息。
 - 基于 chunk 生成题目，题目可按文档、题型和状态查询。
 - 重复上传同一文件时返回已有文档，不重复入队。
@@ -29,61 +29,60 @@
 ## 项目结构
 
 ```text
-crates/quizbank/
-  src/api/       # Axum 路由和 DTO
-  src/domain/    # 领域模型和状态枚举
-  src/storage/   # SQLx repository 和本地文件存储
-  src/parser/    # Marker client
-  src/llm/       # Ollama/OpenAI-compatible client
-  src/pipeline/  # 解析、切片和生成流程
-  src/worker/    # 进程内处理队列和后台执行
+src/
+  api/       # Axum 路由和 DTO
+  domain/    # 领域模型和状态枚举
+  storage/   # SQLx repository 和本地文件存储
+  parser/    # Marker client
+  llm/       # Ollama/OpenAI-compatible client
+  pipeline/  # 解析、切片和生成流程
+  worker/    # 进程内处理队列和后台执行
+tests/       # 集成测试
 migrations/      # PostgreSQL 迁移
-services/        # Marker sidecar
 docs/            # 设计、开发、验收和 Bruno 接口文档
 ```
 
-## 本地运行
+## 镜像部署
 
-启动 PostgreSQL 和 Marker：
+部署入口为 `deploy/docker-compose.yaml`。该文件只引用镜像，不包含 `build`、`context` 或 Dockerfile 配置。
 
-```powershell
-docker compose up -d postgres marker
+当前 Compose 引用以下应用镜像：
+
+```text
+ghcr.io/zoranner/quizbank:0.1.0
+ghcr.io/zoranner/marker-api:2.0.0-r1
 ```
 
-设置本地环境变量：
+Marker 镜像已由 `marker-docker` 仓库发布到 GHCR，固定提供 `GET /health` 与 `POST /marker`。题库镜像由本仓库的 tag 发布工作流构建并发布到 GHCR；推送与 crate 版本一致的 `v0.1.0` tag 后，生成 `ghcr.io/zoranner/quizbank:0.1.0`。在首次题库版本 tag 发布成功前，该镜像尚不存在，当前 Compose 不能作为可启动部署包。
+
+`.env` 只为 `quizbank` 服务提供运行配置。首次部署时在 `deploy/` 中从 `.env.example` 创建 `.env`，再按实际部署环境调整题库、模型和处理并发。PostgreSQL 数据使用 `./data/`；Marker 缓存、题库文件和 Ollama 模型分别使用 `./app/marker`、`./app/quizbank`、`./app/ollama`。这些都是相对路径 bind mount，不创建 Docker 命名卷。
+
+首次部署时创建外部网络：
 
 ```powershell
-$env:DATABASE_URL="postgres://quizbank:quizbank@localhost:5432/quizbank"
-$env:QUIZBANK_DATA_DIR="./data"
-$env:MARKER_BASE_URL="http://localhost:8000"
+docker network create quizbank
 ```
 
-启动服务：
+题库应用镜像和 `.env` 就绪后进入 `deploy/`，启动基础解析栈：
 
 ```powershell
-cargo run -p quizbank
+Set-Location deploy
+docker compose up -d
 ```
 
-检查健康状态：
+检查服务：
 
 ```powershell
 curl.exe http://localhost:8080/health
 ```
 
-启用真实题目生成时，需要准备 Ollama 或兼容服务：
-
-```powershell
-ollama pull qwen3:8b
-$env:OLLAMA_BASE_URL="http://localhost:11434/v1"
-$env:OLLAMA_API_KEY="ollama"
-$env:OLLAMA_MODEL="qwen3:8b"
-```
-
-如果使用 Compose 管理 Ollama：
+默认 `docker compose up -d` 不会启动带 `full` profile 的 Ollama。需要执行题目生成时，再启动 Ollama：
 
 ```powershell
 docker compose --profile full up -d ollama
 ```
+
+`.env` 中的 `OLLAMA_MODEL` 必须与 Ollama 数据卷内已准备的模型一致。
 
 ## 使用流程
 
@@ -152,7 +151,7 @@ ready
 
 ## 本地文件
 
-默认数据目录由 `QUIZBANK_DATA_DIR` 指定，本地开发通常为 `./data`。
+默认数据目录由 `STORAGE_DATA_DIR` 指定，镜像部署时为 `/app/data`。
 
 ```text
 data/
