@@ -15,6 +15,7 @@ concurrency:
 
 jobs:
   verify:
+    name: Verify Project
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -30,6 +31,7 @@ jobs:
           cargo test --all-targets --all-features
 
   prepare:
+    name: Prepare Release
     needs: verify
     runs-on: ubuntu-latest
     outputs:
@@ -116,6 +118,7 @@ jobs:
           if-no-files-found: error
 
   publish:
+    name: Publish Release
     needs: [prepare, build-platform]
     runs-on: ubuntu-latest
     steps:
@@ -152,28 +155,14 @@ jobs:
             "${references[@]}"
 
       - name: Create GitHub Release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.prepare.outputs.version }}
-          IMAGE: ${{ needs.prepare.outputs.image }}
-        run: |
-          set -euo pipefail
-          mapfile -t assets < <(find artifacts -type f -name "quizbank-${VERSION}-*.tar" | sort)
-          test "${#assets[@]}" -eq 2
-          notes=$(cat <<EOF
-          Image: ${IMAGE}:${VERSION}
-          Offline images: quizbank-${VERSION}-linux-amd64.tar, quizbank-${VERSION}-linux-arm64.tar
-          EOF
-          )
-          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release create "$GITHUB_REF_NAME" \
-              "${assets[@]}" \
-              --title "Quizbank ${VERSION}" \
-              --notes "$notes"
-          else
-            gh release edit "$GITHUB_REF_NAME" \
-              --title "Quizbank ${VERSION}" \
-              --notes "$notes"
-            gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber
-          fi
+        uses: softprops/action-gh-release@v3
+        with:
+          name: Quizbank ${{ needs.prepare.outputs.version }}
+          body: |
+            Image: ${{ needs.prepare.outputs.image }}:${{ needs.prepare.outputs.version }}
+            Offline images: quizbank-${{ needs.prepare.outputs.version }}-linux-amd64.tar, quizbank-${{ needs.prepare.outputs.version }}-linux-arm64.tar
+          files: |
+            artifacts/quizbank-${{ needs.prepare.outputs.version }}-linux-amd64.tar
+            artifacts/quizbank-${{ needs.prepare.outputs.version }}-linux-arm64.tar
+          fail_on_unmatched_files: true
+          overwrite_files: true
