@@ -4,7 +4,7 @@
 
 ## 准备环境
 
-`deploy/docker-compose.yaml` 只消费固定镜像，不从源码构建服务。Marker 使用已发布的 `ghcr.io/zoranner/marker-api:2.0.0-r1`；题库镜像由本仓库 `v*` tag 发布工作流构建，`v0.1.0` 对应 `ghcr.io/zoranner/quizbank:0.1.0`。首次版本 tag 发布前，不能执行部署验收。`.env` 只为 `quizbank` 服务提供运行参数，首次部署时在 `deploy/` 中从 `.env.example` 创建并按实际环境调整。PostgreSQL 数据位于 `./data/`；Marker 缓存、题库文件和 Ollama 模型分别位于 `./app/marker`、`./app/quizbank`、`./app/ollama`。这些都是相对路径 bind mount，不创建 Docker 命名卷。
+`deploy/docker-compose.yaml` 只消费固定镜像，不从源码构建服务。Marker 使用已发布的 `ghcr.io/zoranner/marker-api:2.0.0-r1`；题库镜像由本仓库 `v*` tag 发布工作流构建，`v0.1.0` 对应 `ghcr.io/zoranner/quizbank:0.1.0`，提供 `linux/amd64` 和 `linux/arm64`，同一 GitHub Release 也附带对应平台的离线镜像文件。首次版本 tag 发布前，不能执行部署验收。`.env` 只为 `quizbank` 服务提供运行参数，首次部署时在 `deploy/` 中从 `.env.example` 创建并按实际环境调整。PostgreSQL 数据位于 `./data/`；Marker 缓存、题库文件和 Ollama 模型分别位于 `./app/marker`、`./app/quizbank`、`./app/ollama`。这些都是相对路径 bind mount，不创建 Docker 命名卷。
 
 首次部署时创建外部网络：
 

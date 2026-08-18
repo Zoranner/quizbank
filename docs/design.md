@@ -379,7 +379,7 @@ services:
     image: ollama/ollama
 ```
 
-该 Compose 只引用镜像，不承担构建职责。Marker 使用已发布的 `ghcr.io/zoranner/marker-api:2.0.0-r1`；题库镜像由本仓库的 `v*` tag 发布工作流构建，`v0.1.0` 对应 `ghcr.io/zoranner/quizbank:0.1.0`。首次版本 tag 发布前，题库镜像尚不存在。PostgreSQL 数据目录映射到 `./data/`；Marker 缓存、题库文件和 Ollama 模型目录分别映射到 `./app/marker`、`./app/quizbank`、`./app/ollama`。这些均为相对路径 bind mount，不使用 Docker 命名卷。默认 Compose 不启动 `full` profile 中的 Ollama；执行题目生成前需显式启动该 profile 或配置其他兼容模型服务。
+该 Compose 只引用镜像，不承担构建职责。Marker 使用已发布的 `ghcr.io/zoranner/marker-api:2.0.0-r1`；题库镜像由本仓库的 `v*` tag 发布工作流构建，`v0.1.0` 对应 `ghcr.io/zoranner/quizbank:0.1.0`，提供 `linux/amd64` 和 `linux/arm64`，并在同一 GitHub Release 附带对应平台的离线镜像文件。首次版本 tag 发布前，题库镜像尚不存在。PostgreSQL 数据目录映射到 `./data/`；Marker 缓存、题库文件和 Ollama 模型目录分别映射到 `./app/marker`、`./app/quizbank`、`./app/ollama`。这些均为相对路径 bind mount，不使用 Docker 命名卷。默认 Compose 不启动 `full` profile 中的 Ollama；执行题目生成前需显式启动该 profile 或配置其他兼容模型服务。
 
 ## 验收清单
 

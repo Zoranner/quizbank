@@ -2,7 +2,7 @@
 
 ## 镜像部署
 
-部署只使用 `deploy/docker-compose.yaml` 中声明的固定镜像，不从本仓库构建任何服务。Marker 使用已发布的 `ghcr.io/zoranner/marker-api:2.0.0-r1`；题库镜像由本仓库 `v*` tag 发布工作流构建，`v0.1.0` 对应 `ghcr.io/zoranner/quizbank:0.1.0`。首次版本 tag 发布前，Compose 配置不能作为可启动部署包。
+部署只使用 `deploy/docker-compose.yaml` 中声明的固定镜像，不从本仓库构建任何服务。Marker 使用已发布的 `ghcr.io/zoranner/marker-api:2.0.0-r1`；题库镜像由本仓库 `v*` tag 发布工作流构建，`v0.1.0` 对应 `ghcr.io/zoranner/quizbank:0.1.0`，提供 `linux/amd64` 和 `linux/arm64`，同一 GitHub Release 也附带对应平台的离线镜像文件。首次版本 tag 发布前，Compose 配置不能作为可启动部署包。
 
 Marker 镜像必须保持 `GET /health` 和 `POST /marker` 契约。本仓库不提供 Marker sidecar 源码，也不支持通过 Compose 现场构建。
 

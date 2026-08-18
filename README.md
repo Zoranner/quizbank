@@ -53,7 +53,13 @@ ghcr.io/zoranner/quizbank:0.1.0
 ghcr.io/zoranner/marker-api:2.0.0-r1
 ```
 
-Marker 镜像已由 `marker-docker` 仓库发布到 GHCR，固定提供 `GET /health` 与 `POST /marker`。题库镜像由本仓库的 tag 发布工作流构建并发布到 GHCR；推送与 crate 版本一致的 `v0.1.0` tag 后，生成 `ghcr.io/zoranner/quizbank:0.1.0`。在首次题库版本 tag 发布成功前，该镜像尚不存在，当前 Compose 不能作为可启动部署包。
+Marker 镜像已由 `marker-docker` 仓库发布到 GHCR，固定提供 `GET /health` 与 `POST /marker`。题库镜像由本仓库的 tag 发布工作流构建并发布到 GHCR；推送与 crate 版本一致的 `v0.1.0` tag 后，生成 `ghcr.io/zoranner/quizbank:0.1.0`，提供 `linux/amd64` 和 `linux/arm64`。同一 GitHub Release 附带两个可离线导入的镜像文件：`quizbank-0.1.0-linux-amd64.tar` 和 `quizbank-0.1.0-linux-arm64.tar`。在首次题库版本 tag 发布成功前，该镜像尚不存在，当前 Compose 不能作为可启动部署包。
+
+离线部署时，下载与目标主机架构对应的 `.tar` 文件后执行：
+
+```powershell
+docker load --input .\quizbank-0.1.0-linux-amd64.tar
+```
 
 `.env` 只为 `quizbank` 服务提供运行配置。首次部署时在 `deploy/` 中从 `.env.example` 创建 `.env`，再按实际部署环境调整题库、模型和处理并发。PostgreSQL 数据使用 `./data/`；Marker 缓存、题库文件和 Ollama 模型分别使用 `./app/marker`、`./app/quizbank`、`./app/ollama`。这些都是相对路径 bind mount，不创建 Docker 命名卷。
 
