@@ -1,4 +1,4 @@
-name: 发布题库镜像
+name: Release Quizbank Image
 
 on:
   push:
@@ -21,7 +21,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - name: 验证 Rust 工程
+      - name: Verify Rust Project
         shell: bash
         run: |
           set -euo pipefail
@@ -29,16 +29,19 @@ jobs:
           cargo clippy --all-targets --all-features -- -D warnings
           cargo test --all-targets --all-features
 
-  publish:
+  prepare:
     needs: verify
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      image: ${{ steps.version.outputs.image }}
     steps:
       - uses: actions/checkout@v5
 
       - uses: dtolnay/rust-toolchain@stable
 
       - id: version
-        name: 校验发布版本
+        name: Validate Release Version
         shell: bash
         run: |
           set -euo pipefail
@@ -50,7 +53,22 @@ jobs:
           echo "version=$tag_version" >> "$GITHUB_OUTPUT"
           echo "image=ghcr.io/zoranner/quizbank" >> "$GITHUB_OUTPUT"
 
-      - uses: docker/setup-qemu-action@v3
+  build-platform:
+    needs: prepare
+    name: Build Image (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            platform: linux/amd64
+            archive_suffix: linux-amd64
+          - runner: ubuntu-24.04-arm
+            platform: linux/arm64
+            archive_suffix: linux-arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
 
       - uses: docker/setup-buildx-action@v3
 
@@ -61,52 +79,101 @@ jobs:
           password: ${{ github.token }}
 
       - uses: docker/build-push-action@v6
+        id: build
         with:
           context: .
-          push: true
-          platforms: linux/amd64,linux/arm64
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,name=${{ needs.prepare.outputs.image }},push-by-digest=true,name-canonical=true,push=true
           provenance: false
-          tags: ${{ steps.version.outputs.image }}:${{ steps.version.outputs.version }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+            org.opencontainers.image.version=${{ needs.prepare.outputs.version }}
 
-      - name: 导出离线镜像
+      - name: Export Offline Images
         shell: bash
         env:
-          IMAGE: ${{ steps.version.outputs.image }}
-          VERSION: ${{ steps.version.outputs.version }}
+          IMAGE: ${{ needs.prepare.outputs.image }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          DIGEST: ${{ steps.build.outputs.digest }}
         run: |
           set -euo pipefail
-          for platform in linux/amd64 linux/arm64; do
-            archive="quizbank-${VERSION}-${platform//\//-}.tar"
-            docker pull --platform "$platform" "$IMAGE:$VERSION"
-            docker image save --output "$archive" "$IMAGE:$VERSION"
-          done
+          archive="quizbank-${VERSION}-${{ matrix.archive_suffix }}.tar"
+          docker pull "$IMAGE@$DIGEST"
+          image_id="$(docker image inspect --format '{{.Id}}' "$IMAGE@$DIGEST")"
+          docker image tag "$image_id" "$IMAGE:$VERSION"
+          docker image save --output "$archive" "$IMAGE:$VERSION"
+          mkdir -p digests
+          touch "digests/${DIGEST#sha256:}"
 
-      - name: 创建 GitHub Release
+      - name: Upload Platform Artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: quizbank-${{ matrix.archive_suffix }}
+          path: |
+            quizbank-${{ needs.prepare.outputs.version }}-${{ matrix.archive_suffix }}.tar
+            digests/*
+          if-no-files-found: error
+
+  publish:
+    needs: [prepare, build-platform]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Download Platform Artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: quizbank-*
+          path: artifacts
+          merge-multiple: true
+
+      - name: Create Multi-platform Image
+        shell: bash
+        env:
+          IMAGE: ${{ needs.prepare.outputs.image }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          mapfile -t digest_files < <(find artifacts -type f -path '*/digests/*' | sort)
+          test "${#digest_files[@]}" -eq 2
+          references=()
+          for digest_file in "${digest_files[@]}"; do
+            references+=("$IMAGE@sha256:$(basename "$digest_file")")
+          done
+          docker buildx imagetools create \
+            --tag "$IMAGE:$VERSION" \
+            "${references[@]}"
+
+      - name: Create GitHub Release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.version.outputs.version }}
-          IMAGE: ${{ steps.version.outputs.image }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          IMAGE: ${{ needs.prepare.outputs.image }}
         run: |
           set -euo pipefail
-          assets=(
-            "quizbank-${VERSION}-linux-amd64.tar"
-            "quizbank-${VERSION}-linux-arm64.tar"
-          )
+          mapfile -t assets < <(find artifacts -type f -name "quizbank-${VERSION}-*.tar" | sort)
+          test "${#assets[@]}" -eq 2
           notes=$(cat <<EOF
-          镜像：${IMAGE}:${VERSION}
-          离线镜像：quizbank-${VERSION}-linux-amd64.tar、quizbank-${VERSION}-linux-arm64.tar
+          Image: ${IMAGE}:${VERSION}
+          Offline images: quizbank-${VERSION}-linux-amd64.tar, quizbank-${VERSION}-linux-arm64.tar
           EOF
           )
           if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release create "$GITHUB_REF_NAME" \
               "${assets[@]}" \
-              --title "Quizbank ${{ steps.version.outputs.version }}" \
+              --title "Quizbank ${VERSION}" \
               --notes "$notes"
           else
+            gh release edit "$GITHUB_REF_NAME" \
+              --title "Quizbank ${VERSION}" \
+              --notes "$notes"
             gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber
           fi
